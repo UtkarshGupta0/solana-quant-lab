@@ -1,13 +1,17 @@
 """The only network boundary for public market data collection."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from http.client import HTTPException
 from typing import Protocol, Self
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from solana_quant.collect import DEFAULT_USER_AGENT
+
+
+def encode_query(parameters: Mapping[str, str | int]) -> str:
+    return urlencode(parameters)
 
 
 class Response(Protocol):

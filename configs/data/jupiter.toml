@@ -1,0 +1,7 @@
+# Internal research only. See docs/decisions/0002-jupiter-internal-only.md (ADR 0002).
+# Keyless order quotes are limited to 0.5 requests per second.
+allowed_hosts = ["api.jup.ag"]
+max_requests_per_minute = 30
+max_requests = 100
+max_duration_s = 300
+min_poll_interval_s = 30
