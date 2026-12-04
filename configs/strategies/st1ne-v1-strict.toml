@@ -1,0 +1,42 @@
+# The subjective 80/100 quality score cannot be reproduced from the available sources.
+# The baseline is the screen without the rank.
+
+[[gates]]
+name = "liquidity_usd"
+field = "liquidity_usd"
+operator = ">"
+value = 20000
+unit = "USD"
+source = "docs/source-audit.md S-01, brief §6B. The brief author's transcription is unverified because the st1ne post returned HTTP 402."
+
+[[gates]]
+name = "token_age_min"
+field = "token_age_min"
+operator = "<"
+value = 360
+unit = "min"
+source = "docs/source-audit.md S-02, brief §6B. The brief author's transcription is unverified because the st1ne post returned HTTP 402."
+
+[[gates]]
+name = "top10_pct"
+field = "top10_pct"
+operator = "<"
+value = 35
+unit = "% of supply"
+source = "docs/source-audit.md S-03, brief §6B. The brief author's transcription is unverified because the st1ne post returned HTTP 402."
+
+[[gates]]
+name = "creator_pct"
+field = "creator_pct"
+operator = "<"
+value = 5
+unit = "% of supply"
+source = "docs/source-audit.md S-04, brief §6B. The brief author's transcription is unverified because the st1ne post returned HTTP 402."
+
+[[gates]]
+name = "mint_authority_revoked"
+field = "mint_authority_revoked"
+operator = "=="
+value = true
+unit = "boolean"
+source = "docs/source-audit.md paragraph following the st1ne thresholds, brief §6B. The brief author's transcription is unverified because the st1ne post returned HTTP 402."
