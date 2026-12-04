@@ -1,0 +1,71 @@
+# Data dictionary
+
+Payload keys of recorded and prepared events. Field names are written exactly as the code writes them.
+
+## dexscreener `pair_snapshot`
+
+Keys are copied from the DexScreener pair object, with null values dropped; a key is only present when the API sent it.
+
+| field | JSON type | meaning | produced by (file) |
+| --- | --- | --- | --- |
+| `priceUsd` | as received (string from DexScreener) | Pair price in USD | `src/solana_quant/collect/dexscreener.py` |
+| `volume` | object, as received | Traded volume by window (e.g. `m5`, `h1`) | `src/solana_quant/collect/dexscreener.py` |
+| `txns` | object, as received | Buy and sell counts by window (e.g. `m5.buys`, `m5.sells`) | `src/solana_quant/collect/dexscreener.py` |
+| `pairCreatedAt` | number, as received | Pair creation time in Unix milliseconds | `src/solana_quant/collect/dexscreener.py` |
+| `fdv` | number, as received | Fully diluted valuation in USD | `src/solana_quant/collect/dexscreener.py` |
+| `marketCap` | number, as received | Market capitalisation in USD | `src/solana_quant/collect/dexscreener.py` |
+| `priceChange` | object, as received | Price change in percent by window (e.g. `h1`) | `src/solana_quant/collect/dexscreener.py` |
+| `liquidity` | object | Pool liquidity, holding whichever of `usd`, `base`, `quote` were sent | `src/solana_quant/collect/dexscreener.py` |
+| `usd` | number, as received | Child of `liquidity`: pool liquidity in USD | `src/solana_quant/collect/dexscreener.py` |
+| `base` | number, as received | Child of `liquidity`: base-token reserve of the pool | `src/solana_quant/collect/dexscreener.py` |
+| `quote` | number, as received | Child of `liquidity`: quote-token reserve of the pool | `src/solana_quant/collect/dexscreener.py` |
+
+## jupiter `quote`
+
+| field | JSON type | meaning | produced by (file) |
+| --- | --- | --- | --- |
+| `input_mint` | string | Mint being sold, from the lookup | `src/solana_quant/collect/jupiter.py` |
+| `output_mint` | string | Mint being bought, from the lookup | `src/solana_quant/collect/jupiter.py` |
+| `internal_only` | boolean (always `true`) | Marks the quote as internal research data | `src/solana_quant/collect/jupiter.py` |
+| `in_amount` | string (integer) | Input amount in base units, from response `inAmount` | `src/solana_quant/collect/jupiter.py` |
+| `out_amount` | string (integer) | Quoted output amount in base units, from response `outAmount` | `src/solana_quant/collect/jupiter.py` |
+| `fee_bps` | as received (`null` if absent) | Fee in basis points, from response `feeBps` | `src/solana_quant/collect/jupiter.py` |
+| `router` | as received | Router that produced the order, from response `router`; present only when the response has it | `src/solana_quant/collect/jupiter.py` |
+
+Jupiter quotes are internal-only: never committed, published or shared; see [docs/decisions/0002-jupiter-internal-only.md](decisions/0002-jupiter-internal-only.md).
+
+## solana_rpc `mint_authority`
+
+| field | JSON type | meaning | produced by (file) |
+| --- | --- | --- | --- |
+| `decimals` | integer | Mint decimals | `src/solana_quant/collect/solana_rpc.py` |
+| `supply` | string (integer) | Total supply in base units | `src/solana_quant/collect/solana_rpc.py` |
+| `mint_authority_revoked` | boolean | `true` when the mint's `mintAuthority` is null; present only when the account info has `mintAuthority` | `src/solana_quant/collect/solana_rpc.py` |
+| `freeze_authority_revoked` | boolean | `true` when the mint's `freezeAuthority` is null; present only when the account info has `freezeAuthority` | `src/solana_quant/collect/solana_rpc.py` |
+
+## `collection_error` (any source)
+
+| field | JSON type | meaning | produced by (file) |
+| --- | --- | --- | --- |
+| `id` | string | `<run_id>:<request number>` identifying the failed request | `src/solana_quant/collect/collector.py` |
+| `url` | string | Request URL | `src/solana_quant/collect/collector.py` |
+| `error` | string | Failure description | `src/solana_quant/collect/collector.py` |
+
+## prepare-data `snapshot`
+
+Produced by `src/solana_quant/data/prepare.py` from dexscreener `pair_snapshot` and solana_rpc `mint_authority` payloads; `<-` gives the input path.
+
+| field | JSON type | meaning | input path | produced by (file) |
+| --- | --- | --- | --- | --- |
+| `liquidity_usd` | number | Pool liquidity in USD | `liquidity_usd <- liquidity.usd` | `src/solana_quant/data/prepare.py` |
+| `vol_5m` | number | 5-minute volume | `vol_5m <- volume.m5` | `src/solana_quant/data/prepare.py` |
+| `vol_1h` | number | 1-hour volume | `vol_1h <- volume.h1` | `src/solana_quant/data/prepare.py` |
+| `buys_5m` | number | 5-minute buy count | `buys_5m <- txns.m5.buys` | `src/solana_quant/data/prepare.py` |
+| `sells_5m` | number | 5-minute sell count | `sells_5m <- txns.m5.sells` | `src/solana_quant/data/prepare.py` |
+| `price_change_1h_pct` | number | 1-hour price change in percent | `price_change_1h_pct <- priceChange.h1` | `src/solana_quant/data/prepare.py` |
+| `reserve_token` | number | Base-token reserve | `reserve_token <- liquidity.base` | `src/solana_quant/data/prepare.py` |
+| `price_usd` | number | Price in USD (string input parsed as a number) | `price_usd <- priceUsd` | `src/solana_quant/data/prepare.py` |
+| `token_age_min` | number | Pair age in minutes at the event time | `token_age_min <- (event_time in ms - pairCreatedAt) / 60000` | `src/solana_quant/data/prepare.py` |
+| `reserve_quote` | number | Quote-side reserve in USD | `reserve_quote <- liquidity.usd - liquidity.base * priceUsd` | `src/solana_quant/data/prepare.py` |
+| `mint_authority_revoked` | boolean | Copied from the solana_rpc payload | `mint_authority_revoked <- mint_authority_revoked` | `src/solana_quant/data/prepare.py` |
+| `freeze_authority_revoked` | boolean | Copied from the solana_rpc payload | `freeze_authority_revoked <- freeze_authority_revoked` | `src/solana_quant/data/prepare.py` |
