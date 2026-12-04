@@ -3,3 +3,8 @@ allowed_hosts = ["api.dexscreener.com"]
 max_requests_per_minute = 20
 max_requests = 100
 max_duration_s = 300
+
+# Minimum seconds between requests to the same URL, including retries (default 30).
+min_poll_interval_s = 30
+# Optional non-personal client identifier. The default uses the installed package version.
+# user_agent = "solana-quant-lab/0.0.1 (research; read-only)"

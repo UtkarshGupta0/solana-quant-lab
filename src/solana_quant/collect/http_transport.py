@@ -7,6 +7,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from solana_quant.collect import DEFAULT_USER_AGENT
+
 
 class Response(Protocol):
     status: int
@@ -28,8 +30,11 @@ class HttpTransport:
         self,
         allowed_hosts: Collection[str],
         opener: Callable[..., Response] | None = None,
+        *,
+        user_agent: str = DEFAULT_USER_AGENT,
     ) -> None:
         self._allowed_hosts = frozenset(host.lower() for host in allowed_hosts)
+        self._user_agent = user_agent
         self._open = (
             opener if opener is not None else build_opener(ProxyHandler({}), _NoRedirect()).open
         )
@@ -48,7 +53,8 @@ class HttpTransport:
             raise ValueError("URL must use HTTPS on an allowed host")
         try:
             try:
-                response = self._open(Request(url, method=method), timeout=timeout)
+                request = Request(url, method=method, headers={"User-Agent": self._user_agent})
+                response = self._open(request, timeout=timeout)
             except HTTPError as error:
                 with error:
                     return error.code, error.read()

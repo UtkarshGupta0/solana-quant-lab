@@ -13,8 +13,10 @@ from datetime import UTC, datetime
 from itertools import cycle
 from pathlib import Path
 from typing import Protocol, TextIO
+from unicodedata import category
 from uuid import uuid4
 
+from solana_quant.collect import DEFAULT_USER_AGENT
 from solana_quant.collect.dexscreener import SCHEMA_VERSION, SOURCE, Lookup, snapshot_events
 from solana_quant.data.events import Event
 
@@ -25,6 +27,8 @@ class CollectionConfig:
     max_requests_per_minute: int = 20
     max_requests: int = 100
     max_duration_s: float = 300
+    user_agent: str = DEFAULT_USER_AGENT
+    min_poll_interval_s: float = 30
 
     def __post_init__(self) -> None:
         if not isinstance(self.allowed_hosts, (tuple, list)) or any(
@@ -37,6 +41,13 @@ class CollectionConfig:
             if type(value) is not int or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
         _validate_duration(self.max_duration_s)
+        _validate_duration(self.min_poll_interval_s, name="min_poll_interval_s")
+        if (
+            not isinstance(self.user_agent, str)
+            or not self.user_agent.strip()
+            or any(category(char) == "Cc" for char in self.user_agent)
+        ):
+            raise ValueError("user_agent must be a non-empty string without control characters")
 
     @classmethod
     def load(cls, path: Path) -> "CollectionConfig":
@@ -47,9 +58,9 @@ class CollectionConfig:
                 raise ValueError(f"invalid collector config: {error}") from error
 
 
-def _validate_duration(seconds: float) -> None:
+def _validate_duration(seconds: float, *, name: str = "duration") -> None:
     if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
-        raise ValueError("duration must be a positive finite number of seconds")
+        raise ValueError(f"{name} must be a positive finite number of seconds")
 
 
 def read_lookups(path: Path) -> list[Lookup]:
@@ -101,6 +112,9 @@ def collect(
     started = clock.now()
     deadline = clock.monotonic() + limit
     recent: deque[float] = deque()
+    last_requested: dict[str, float] = {}
+    request_spacing = 60 / config.max_requests_per_minute
+    consecutive_forbidden = 0
     run_id = uuid4().hex
     counts = {"requests": 0, "responses": 0, "retries": 0, "snapshots": 0, "errors": 0}
 
@@ -109,6 +123,7 @@ def collect(
         (out / "events.jsonl").open("a", encoding="utf-8", buffering=1) as events,
     ):
         for lookup in cycle(lookups):
+            url = lookup.url
             retry = 0
             ready_at = clock.monotonic()
             while counts["requests"] < config.max_requests:
@@ -117,26 +132,33 @@ def collect(
                     break
                 while recent and recent[0] + 60 <= now:
                     recent.popleft()
+                if recent:
+                    ready_at = max(ready_at, recent[-1] + request_spacing)
                 if len(recent) >= config.max_requests_per_minute:
                     ready_at = max(ready_at, recent[0] + 60)
+                if url in last_requested:
+                    ready_at = max(ready_at, last_requested[url] + config.min_poll_interval_s)
                 if now < ready_at:
                     clock.sleep(min(ready_at, deadline) - now)
                     continue
 
                 recent.append(now)
+                last_requested[url] = now
                 counts["requests"] += 1
                 counts["retries"] += int(retry > 0)
                 retryable = False
                 try:
-                    status, body = transport.request("GET", lookup.url, timeout=deadline - now)
+                    status, body = transport.request("GET", url, timeout=deadline - now)
                 except OSError as error:
+                    consecutive_forbidden = 0
                     received = clock.now()
                     failure = str(error)
                 else:
+                    consecutive_forbidden = consecutive_forbidden + 1 if status == 403 else 0
                     received = clock.now()
                     counts["responses"] += 1
                     _append_json(raw, {
-                        "run_id": run_id, "url": lookup.url, "status": status,
+                        "run_id": run_id, "url": url, "status": status,
                         "received_time": received.isoformat(), "schema_version": SCHEMA_VERSION,
                         "sha256": hashlib.sha256(body).hexdigest(),
                         "body_base64": base64.b64encode(body).decode("ascii"),
@@ -159,7 +181,7 @@ def collect(
                     source=SOURCE, kind="collection_error", mint=lookup.address,
                     pool=lookup.address if lookup.by_pair else None,
                     event_time=received, known_time=received, schema_version=SCHEMA_VERSION,
-                    payload={"id": f"{run_id}:{counts['requests']}", "url": lookup.url, "error": failure},
+                    payload={"id": f"{run_id}:{counts['requests']}", "url": url, "error": failure},
                 ).to_canonical_json() + "\n")
                 counts["errors"] += 1
                 if not retryable or retry == 2:
@@ -167,11 +189,17 @@ def collect(
                 ready_at = clock.monotonic() + 2**retry
                 retry += 1
 
-            if counts["requests"] >= config.max_requests or clock.monotonic() >= deadline:
+            if (
+                consecutive_forbidden == 3
+                or counts["requests"] >= config.max_requests
+                or clock.monotonic() >= deadline
+            ):
                 break
 
     reason = "no_lookups"
-    if lookups:
+    if consecutive_forbidden == 3:
+        reason = "forbidden"
+    elif lookups:
         reason = "max_requests" if counts["requests"] >= config.max_requests else "max_duration_s"
     receipt = {
         "run_id": run_id, "schema_version": SCHEMA_VERSION, "started_time": started.isoformat(),
