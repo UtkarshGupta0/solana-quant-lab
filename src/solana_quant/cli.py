@@ -116,7 +116,8 @@ def main(argv: list[str] | None = None) -> int:
                 from solana_quant.collect.http_transport import HttpTransport
 
                 collect(
-                    config, lookups, args.out, transport=HttpTransport(config.allowed_hosts),
+                    config, lookups, args.out,
+                    transport=HttpTransport(config.allowed_hosts, user_agent=config.user_agent),
                     clock=SystemClock(), duration=args.duration,
                 )
         except (ValueError, OSError, OverflowError) as error:
