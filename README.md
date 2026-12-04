@@ -59,8 +59,9 @@ Packages under `src/solana_quant/`:
   quotes through a host allow-list. It appends raw responses, decoded events and a run receipt to JSONL.
 - `data`: immutable events with canonical JSON, fixture loading with deterministic replay order, and
   `prepare-data` conversion of collector events into replay snapshots.
-- `features`: point-in-time market state. A field is returned only if it was known at the query time and is not
-  older than its configured maximum age; otherwise it is reported as missing or stale.
+- `features`: point-in-time market state with freshness checks. `as_of` returns the latest value of each field
+  known at the query time, stale values included; `require` returns a single field, or `Missing` if it was never
+  observed, or `Stale` if it is older than its configured maximum age.
 - `screening`: versioned TOML gate rules, evaluated fail-closed. A gate whose field is missing or stale abstains,
   and any non-pass rejects the token.
 - `simulator`: constant-product pool fill simulation (latency, fee, pool-fraction cap, slippage limit) and a SQLite
