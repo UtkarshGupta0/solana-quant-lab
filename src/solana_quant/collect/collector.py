@@ -1,0 +1,182 @@
+"""Poll DexScreener lookups and append raw responses, events, and run receipts."""
+
+import base64
+import hashlib
+import json
+import math
+import time
+import tomllib
+from collections import deque
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from itertools import cycle
+from pathlib import Path
+from typing import Protocol, TextIO
+from uuid import uuid4
+
+from solana_quant.collect.dexscreener import SCHEMA_VERSION, SOURCE, Lookup, snapshot_events
+from solana_quant.data.events import Event
+
+
+@dataclass(frozen=True)
+class CollectionConfig:
+    allowed_hosts: tuple[str, ...] = ("api.dexscreener.com",)
+    max_requests_per_minute: int = 20
+    max_requests: int = 100
+    max_duration_s: float = 300
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.allowed_hosts, (tuple, list)) or any(
+            not isinstance(host, str) or not host.strip() for host in self.allowed_hosts
+        ):
+            raise ValueError("allowed_hosts must be an array of host names")
+        object.__setattr__(self, "allowed_hosts", tuple(self.allowed_hosts))
+        for name in ("max_requests_per_minute", "max_requests"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        _validate_duration(self.max_duration_s)
+
+    @classmethod
+    def load(cls, path: Path) -> "CollectionConfig":
+        with path.open("rb") as file:
+            try:
+                return cls(**tomllib.load(file))
+            except TypeError as error:
+                raise ValueError(f"invalid collector config: {error}") from error
+
+
+def _validate_duration(seconds: float) -> None:
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("duration must be a positive finite number of seconds")
+
+
+def read_lookups(path: Path) -> list[Lookup]:
+    """Read one token per line, with an optional pair: prefix for pair addresses."""
+    lookups = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = line.partition("#")[0].strip()
+        if entry:
+            lookups.append(Lookup(entry.removeprefix("pair:"), by_pair=entry.startswith("pair:")))
+    return list(dict.fromkeys(lookups))
+
+
+class Transport(Protocol):
+    def request(self, method: str, url: str, *, timeout: float) -> tuple[int, bytes]: ...
+
+
+class Clock(Protocol):
+    def monotonic(self) -> float: ...
+    def sleep(self, seconds: float) -> None: ...
+    def now(self) -> datetime: ...
+
+
+class SystemClock:
+    monotonic = staticmethod(time.monotonic)
+    sleep = staticmethod(time.sleep)
+
+    @staticmethod
+    def now() -> datetime:
+        return datetime.now(UTC)
+
+
+def _append_json(file: TextIO, record: dict) -> None:
+    file.write(json.dumps(record, allow_nan=False) + "\n")
+
+
+def collect(
+    config: CollectionConfig,
+    lookups: Sequence[Lookup],
+    out: Path,
+    *,
+    transport: Transport,
+    clock: Clock,
+    duration: float | None = None,
+) -> dict:
+    if duration is not None:
+        _validate_duration(duration)
+    limit = min(config.max_duration_s, duration) if duration is not None else config.max_duration_s
+    out.mkdir(parents=True, exist_ok=True)
+    started = clock.now()
+    deadline = clock.monotonic() + limit
+    recent: deque[float] = deque()
+    run_id = uuid4().hex
+    counts = {"requests": 0, "responses": 0, "retries": 0, "snapshots": 0, "errors": 0}
+
+    with (
+        (out / "raw.jsonl").open("a", encoding="utf-8", buffering=1) as raw,
+        (out / "events.jsonl").open("a", encoding="utf-8", buffering=1) as events,
+    ):
+        for lookup in cycle(lookups):
+            retry = 0
+            ready_at = clock.monotonic()
+            while counts["requests"] < config.max_requests:
+                now = clock.monotonic()
+                if now >= deadline:
+                    break
+                while recent and recent[0] + 60 <= now:
+                    recent.popleft()
+                if len(recent) >= config.max_requests_per_minute:
+                    ready_at = max(ready_at, recent[0] + 60)
+                if now < ready_at:
+                    clock.sleep(min(ready_at, deadline) - now)
+                    continue
+
+                recent.append(now)
+                counts["requests"] += 1
+                counts["retries"] += int(retry > 0)
+                retryable = False
+                try:
+                    status, body = transport.request("GET", lookup.url, timeout=deadline - now)
+                except OSError as error:
+                    received = clock.now()
+                    failure = str(error)
+                else:
+                    received = clock.now()
+                    counts["responses"] += 1
+                    _append_json(raw, {
+                        "run_id": run_id, "url": lookup.url, "status": status,
+                        "received_time": received.isoformat(), "schema_version": SCHEMA_VERSION,
+                        "sha256": hashlib.sha256(body).hexdigest(),
+                        "body_base64": base64.b64encode(body).decode("ascii"),
+                    })
+                    if 200 <= status < 300:
+                        try:
+                            snapshots = snapshot_events(lookup, body, received)
+                        except (TypeError, ValueError, RecursionError) as error:
+                            failure = f"invalid DexScreener response: {error}"
+                        else:
+                            for snapshot in snapshots:
+                                events.write(snapshot.to_canonical_json() + "\n")
+                            counts["snapshots"] += len(snapshots)
+                            break
+                    else:
+                        failure = f"HTTP {status}"
+                        retryable = status == 429 or 500 <= status < 600
+
+                events.write(Event(
+                    source=SOURCE, kind="collection_error", mint=lookup.address,
+                    pool=lookup.address if lookup.by_pair else None,
+                    event_time=received, known_time=received, schema_version=SCHEMA_VERSION,
+                    payload={"id": f"{run_id}:{counts['requests']}", "url": lookup.url, "error": failure},
+                ).to_canonical_json() + "\n")
+                counts["errors"] += 1
+                if not retryable or retry == 2:
+                    break
+                ready_at = clock.monotonic() + 2**retry
+                retry += 1
+
+            if counts["requests"] >= config.max_requests or clock.monotonic() >= deadline:
+                break
+
+    reason = "no_lookups"
+    if lookups:
+        reason = "max_requests" if counts["requests"] >= config.max_requests else "max_duration_s"
+    receipt = {
+        "run_id": run_id, "schema_version": SCHEMA_VERSION, "started_time": started.isoformat(),
+        "finished_time": clock.now().isoformat(), "stop_reason": reason, **counts,
+    }
+    with (out / "runs.jsonl").open("a", encoding="utf-8") as runs:
+        _append_json(runs, receipt)
+    return receipt

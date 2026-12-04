@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "synthetic",
+  "pairs": [
+    {
+      "baseToken": {"address": "SyntheticMint"},
+      "marketCap": 810,
+      "liquidity": {"usd": null},
+      "priceUsd": null
+    },
+    {"pairAddress": "MissingBaseToken"}
+  ]
+}
