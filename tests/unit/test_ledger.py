@@ -86,7 +86,7 @@ def test_average_cost_and_pnl_with_fees(tmp_path):
         (make_fill("4", "sell", "10", "18", "10"), "1032", "0", "0", "0", "32", "18", "0"),
     ]
     with closing(Ledger(tmp_path / "ledger.sqlite", "1000")) as ledger:
-        assert ledger.cash == Decimal("1000")
+        assert ledger.cash == Decimal(1000)
         assert ledger.position("token") == Position()
         for fill, cash, qty, basis, unit_basis, realized, mark, unrealized in scenarios:
             ledger.record_fill(fill)
