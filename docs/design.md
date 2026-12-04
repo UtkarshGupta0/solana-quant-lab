@@ -59,15 +59,19 @@ a correction is a new record (brief §5). Required fields:
 
 | Field | Meaning |
 |---|---|
-| `event_time` | When the event happened in the market (source timestamp, or chain slot/block time where available) |
-| `known_time` | When this system could first have known the event (receipt time); decisions use only `known_time <= decision time` |
+| `event_time` | UTC timestamp of when the event happened in the market (source/event timestamp); always a timestamp, never a slot number |
+| `known_time` | UTC timestamp of when this system could first have known the event (receipt time); decisions use only `known_time <= decision time` |
 | `source` | Provider and endpoint that produced the record |
 | `dedup_key` | Stable key for the observation (for example provider, mint/pool, slot or source id, kind); repeat receipts collapse to one event |
 | `schema_version` | Version of the record schema the payload was validated against |
+| `request` | Request data sent to the provider (endpoint parameters, without credentials); required for every provider request |
+| `response_status` | Provider response status (for example HTTP status or RPC error code); required for every provider request, failures included |
+| `chain_ref` | Chain slot and/or signature/block reference, in its own field; recorded where available, otherwise null |
 
-Brief §5 also asks for request data, response status and chain slot/reference where available. These are
-optional fields; the data dictionary will define them. A mint address identifies a token, never its ticker
-(brief §5).
+These follow brief §5, which requires recording provider, request data, response status, source/event and
+received timestamps, chain slot/reference where available, and schema version. Ordering and replay use
+`event_time` and `known_time`; `chain_ref` is provenance and a tie-breaker, never a substitute for a timestamp.
+A mint address identifies a token, never its ticker (brief §5).
 
 **Ledger.** The cash/asset ledger is a SQLite database with exactly one writer process (brief §4, §7). Other
 components read it or send intents to the writer. Replay or restart must never debit twice (brief §7). Local
