@@ -3,3 +3,7 @@
 from solana_quant import __version__
 
 DEFAULT_USER_AGENT = f"solana-quant-lab/{__version__} (research; read-only)"
+
+
+def reject_json_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON constant {value}")

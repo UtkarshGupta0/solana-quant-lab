@@ -63,14 +63,17 @@ def _validate_duration(seconds: float, *, name: str = "duration") -> None:
         raise ValueError(f"{name} must be a positive finite number of seconds")
 
 
+def read_lookup_entries(path: Path) -> list[str]:
+    entries = (line.partition("#")[0].strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return list(dict.fromkeys(entry for entry in entries if entry))
+
+
 def read_lookups(path: Path) -> list[Lookup]:
     """Read one token per line, with an optional pair: prefix for pair addresses."""
-    lookups = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        entry = line.partition("#")[0].strip()
-        if entry:
-            lookups.append(Lookup(entry.removeprefix("pair:"), by_pair=entry.startswith("pair:")))
-    return list(dict.fromkeys(lookups))
+    return [
+        Lookup(entry.removeprefix("pair:"), by_pair=entry.startswith("pair:"))
+        for entry in read_lookup_entries(path)
+    ]
 
 
 class MarketLookup(Protocol):
@@ -85,7 +88,10 @@ class MarketLookup(Protocol):
 
 
 class Transport(Protocol):
-    def request(self, method: str, url: str, *, timeout: float) -> tuple[int, bytes]: ...
+    def request(
+        self, method: str, url: str, *, timeout: float,
+        body: bytes | None = None, content_type: str | None = None,
+    ) -> tuple[int, bytes]: ...
 
 
 class Clock(Protocol):
@@ -125,7 +131,7 @@ def collect[LookupT: MarketLookup](
     started = clock.now()
     deadline = clock.monotonic() + limit
     recent: deque[float] = deque()
-    last_requested: dict[str, float] = {}
+    last_requested: dict[tuple[str, str, str | None], float] = {}
     request_spacing = 60 / config.max_requests_per_minute
     consecutive_forbidden = 0
     source_label = "DexScreener" if source == SOURCE else source
@@ -138,6 +144,10 @@ def collect[LookupT: MarketLookup](
     ):
         for lookup in cycle(lookups):
             url = lookup.url
+            method = getattr(lookup, "method", "GET")
+            request_body = getattr(lookup, "body", None)
+            # POST lookups can share an endpoint while polling different mints.
+            poll_key = (method, url, lookup.mint if method == "POST" else None)
             retry = 0
             ready_at = clock.monotonic()
             while counts["requests"] < config.max_requests:
@@ -150,19 +160,25 @@ def collect[LookupT: MarketLookup](
                     ready_at = max(ready_at, recent[-1] + request_spacing)
                 if len(recent) >= config.max_requests_per_minute:
                     ready_at = max(ready_at, recent[0] + 60)
-                if url in last_requested:
-                    ready_at = max(ready_at, last_requested[url] + config.min_poll_interval_s)
+                if poll_key in last_requested:
+                    ready_at = max(ready_at, last_requested[poll_key] + config.min_poll_interval_s)
                 if now < ready_at:
                     clock.sleep(min(ready_at, deadline) - now)
                     continue
 
                 recent.append(now)
-                last_requested[url] = now
+                last_requested[poll_key] = now
                 counts["requests"] += 1
                 counts["retries"] += int(retry > 0)
                 retryable = False
                 try:
-                    status, body = transport.request("GET", url, timeout=deadline - now)
+                    if method == "POST":
+                        status, body = transport.request(
+                            method, url, timeout=deadline - now, body=request_body,
+                            content_type="application/json",
+                        )
+                    else:
+                        status, body = transport.request(method, url, timeout=deadline - now)
                 except OSError as error:
                     consecutive_forbidden = 0
                     received = clock.now()

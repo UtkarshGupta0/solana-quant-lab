@@ -1,0 +1,6 @@
+# Public endpoint usage and limits are documented in docs/sources/solana-rpc-2026-12-05.md.
+allowed_hosts = ["api.mainnet.solana.com"]
+max_requests_per_minute = 60
+max_requests = 100
+max_duration_s = 300
+min_poll_interval_s = 30
