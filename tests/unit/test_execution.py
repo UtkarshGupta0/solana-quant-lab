@@ -39,7 +39,7 @@ def stored_fills(path):
 def test_latency_uses_only_reserves_known_at_evaluation(account):
     ledger, _ = account
     state = MarketState(
-        [reserves(40, 100, delay=6), reserves(), reserves("90", "200", delay=3)],
+        [reserves(30, 100, delay=6), reserves(), reserves("90", "200", delay=3)],
         MarketStateConfig({}),
     )
 
@@ -47,6 +47,7 @@ def test_latency_uses_only_reserves_known_at_evaluation(account):
 
     assert result.status == ExecutionStatus.FILLED
     assert result.eval_time == DECISION + PARAMS.latency
+    # With 10 net quote, the decision, evaluation, and later reserves yield 10, 20, and 25 tokens.
     assert result.qty == Decimal(20)
 
 
