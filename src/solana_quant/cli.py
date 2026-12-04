@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from solana_quant import __version__
+from solana_quant.evaluation.compare import run_comparison
 from solana_quant.evaluation.replay_runner import (
     DEFAULT_CASH,
     DEFAULT_EXECUTION,
@@ -55,6 +56,22 @@ def main(argv: list[str] | None = None) -> int:
         "--max-age-seconds", type=int, default=DEFAULT_MAX_AGE_SECONDS,
         help="maximum age applied to each market field used in replay",
     )
+    compare = commands.add_parser(
+        "compare", help="compare strategies on a synthetic fixture",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    compare.add_argument("--fixture", required=True, type=Path, help="versioned JSONL input")
+    compare.add_argument("--exits", required=True, type=Path, help="watcher TOML rules")
+    compare.add_argument("--out", required=True, type=Path, help="directory for comparison artifacts")
+    compare.add_argument("--strategy", required=True, action="append", type=Path, help="screening TOML rules")
+    compare.add_argument("--ablate", action="append", help="remove one named gate per variant")
+    compare.add_argument("--fee-pct", action="extend", nargs="+", type=_decimal_arg, help="fee fractions to test")
+    compare.add_argument("--latency-s", action="extend", nargs="+", type=float, help="fill latencies in seconds")
+    compare.add_argument("--starting-cash", type=_decimal_arg, default=DEFAULT_CASH, help="initial quote balance")
+    compare.add_argument(
+        "--max-slippage-pct", type=_decimal_arg, default=DEFAULT_SLIPPAGE,
+        help="maximum slippage fraction (0.01 means 1%%)",
+    )
     args = parser.parse_args(argv)
     if args.command == "replay":
         try:
@@ -69,6 +86,18 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (ValueError, OSError, OverflowError) as error:
             replay.error(str(error))
+    elif args.command == "compare":
+        try:
+            run_comparison(
+                args.fixture, args.strategy, args.exits, args.out,
+                ablate=args.ablate or (),
+                fee_pcts=args.fee_pct or (DEFAULT_EXECUTION.fee_pct,),
+                latencies=args.latency_s or (DEFAULT_EXECUTION.latency.total_seconds(),),
+                starting_cash=args.starting_cash,
+                max_slippage_pct=args.max_slippage_pct,
+            )
+        except (ValueError, OSError, OverflowError) as error:
+            compare.error(str(error))
     return 0
 
 
