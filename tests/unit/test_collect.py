@@ -115,7 +115,8 @@ def test_snapshot_paths_and_payloads():
     assert (snapshot.mint, snapshot.pool) == ("SyntheticMint", "SyntheticPair")
     assert snapshot.payload == {
         "priceUsd": "0.002",
-        "liquidity": {"usd": 42.5},
+        "liquidity": {"usd": 42.5, "base": 19, "quote": 2},
+        "priceChange": {"h1": -12},
         "volume": {"m5": 0, "futureWindow": 12},
         "txns": {"m5": {"buys": 0}, "futureWindow": {"buys": 9, "sells": 2}},
         "pairCreatedAt": 1730000000123,
