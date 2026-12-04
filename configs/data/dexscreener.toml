@@ -1,0 +1,5 @@
+# Collector ceilings. --duration can shorten the configured run.
+allowed_hosts = ["api.dexscreener.com"]
+max_requests_per_minute = 20
+max_requests = 100
+max_duration_s = 300

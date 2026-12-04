@@ -1,0 +1,15 @@
+[
+  {
+    "pairAddress": "SyntheticPair",
+    "baseToken": {"address": "SyntheticMint"},
+    "priceUsd": "0.002",
+    "liquidity": {"usd": 42.5, "base": 19},
+    "volume": {"m5": 0, "futureWindow": 12, "h1": null},
+    "txns": {"m5": {"buys": 0, "sells": null}, "futureWindow": {"buys": 9, "sells": 2}},
+    "pairCreatedAt": 1730000000123,
+    "fdv": 2400,
+    "marketCap": null,
+    "futureField": "ignored"
+  },
+  {"pairAddress": "PartialPair"}
+]
