@@ -18,8 +18,9 @@ on 2026-12-05 (USDC mint, chosen as a well-known mint, not as a research subject
 - params: [pubkey, {"encoding": "jsonParsed", "commitment": "finalized"}].
 - For an SPL Token mint, `result.value.data` is `{program: "spl-token", parsed: {type: "mint", info: {...}}, space}`.
   `info` held `mintAuthority`, `freezeAuthority` (base58 strings), `decimals`, `supply` (string), `isInitialized`.
-- Not verified here: how a revoked authority appears (expected null or absent; tests must treat both as revoked
-  only if the docs or a live revoked mint confirm it), and Token-2022 output (`program` is documented to identify
+- A revoked authority appears as JSON null: live check of the wrapped SOL mint (So111...112) returned
+  `"mintAuthority": null, "freezeAuthority": null`. An absent key is not confirmed to mean revoked; treat it as
+  missing evidence. Not verified: Token-2022 output (`program` is documented to identify
   the parser; the value for Token-2022 was not observed).
 - If no parser exists the node falls back to `[data, "base64"]`; treat that as missing evidence.
 
