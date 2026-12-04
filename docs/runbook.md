@@ -1,0 +1,142 @@
+# Runbook
+
+Exact commands for the `quant-lab` CLI (`src/solana_quant/cli.py`). Run every command from the repository root
+with the project installed (see Setup in [README.md](../README.md)). `quant-lab <command> --help` lists all
+options. Only `collect` (without `--dry-run`) uses the network; `prepare-data`, `replay` and `compare` are offline.
+
+## 1. Collect
+
+`collect` polls one source with the limits in its config file and appends to three files in `--out`.
+
+| Option | Meaning |
+|---|---|
+| `--source` | `dexscreener` (default), `jupiter` or `solana_rpc` (underscore, as in `--help`) |
+| `--config` | collector TOML in `configs/data/` (allowed hosts, request ceilings, poll interval) |
+| `--tokens` | lookup list, one entry per line; `#` starts a comment, blank lines and duplicates are ignored |
+| `--out` | output directory, created if missing; files are appended to, never replaced |
+| `--duration S` | stop after S seconds if that is shorter than the configured `max_duration_s` |
+| `--dry-run` | print the request order and exit without making requests or writing files |
+
+The `--tokens` files are not committed; create them yourself. Their formats are:
+
+- DexScreener: one token mint per line, or `pair:ADDRESS` for a pair address.
+- Solana RPC: one mint per line.
+- Jupiter: `INPUT_MINT OUTPUT_MINT AMOUNT` per line, with AMOUNT in integer base units.
+
+### DexScreener pairs
+
+```sh
+quant-lab collect --source dexscreener --config configs/data/dexscreener.toml \
+  --tokens runs/mints.txt --out runs/collect-dexscreener --dry-run
+quant-lab collect --source dexscreener --config configs/data/dexscreener.toml \
+  --tokens runs/mints.txt --out runs/collect-dexscreener --duration 120
+```
+
+### Solana JSON-RPC mint authorities
+
+```sh
+quant-lab collect --source solana_rpc --config configs/data/solana-rpc.toml \
+  --tokens runs/mints.txt --out runs/collect-solana-rpc --duration 120
+```
+
+### Jupiter quotes (internal only)
+
+```sh
+mkdir -p data/internal
+quant-lab collect --source jupiter --config configs/data/jupiter.toml \
+  --tokens data/internal/jupiter-quotes.txt --out data/internal/jupiter-run --duration 120
+```
+
+ADR 0002 ([docs/decisions/0002-jupiter-internal-only.md](decisions/0002-jupiter-internal-only.md)) applies to
+all Jupiter output:
+
+- Raw and derived Jupiter data is written only under `data/internal/`, which is gitignored. The CLI rejects a
+  Jupiter `--out` (and its `raw.jsonl`, `events.jsonl`, `runs.jsonl`) that does not resolve inside
+  `data/internal/` under the current directory, so run it from the repository root.
+- Jupiter data is never committed, never included in fixtures, and never uploaded to CI or GitHub.
+- Any report whose inputs include a Jupiter event is `internal_only` and must not be published or shared,
+  including in the README, docs, PRs or the weekly receipt. Jupiter events carry `source = "jupiter"` and
+  `internal_only: true` in their payload.
+
+### Collector outputs
+
+Written by `src/solana_quant/collect/collector.py` into `--out`, in append mode:
+
+| File | Content |
+|---|---|
+| `raw.jsonl` | one record per HTTP response: `run_id`, `url`, `status`, `received_time`, `schema_version`, `sha256`, `body_base64` |
+| `events.jsonl` | decoded events (canonical JSON), plus `collection_error` events for transport errors, non-2xx statuses and undecodable bodies |
+| `runs.jsonl` | one run receipt per invocation: `run_id`, `schema_version`, `started_time`, `finished_time`, `stop_reason`, and the counts `requests`, `responses`, `retries`, `snapshots`, `errors` |
+
+### Stop reasons in the run receipt
+
+| `stop_reason` | When |
+|---|---|
+| `no_lookups` | the `--tokens` file had no entries |
+| `forbidden` | three consecutive HTTP 403 responses |
+| `max_requests` | the config's `max_requests` ceiling was reached |
+| `max_duration_s` | the run deadline was reached (`max_duration_s`, or `--duration` if shorter) |
+
+HTTP 429 and 5xx responses are retried up to twice with backoff; each attempt counts as a request.
+
+## 2. Prepare a replay fixture
+
+`prepare-data` converts collector `events.jsonl` files into one replay fixture. `--events` is repeatable. The
+output is replaced atomically, and its parent directory must exist.
+
+```sh
+quant-lab prepare-data \
+  --events runs/collect-dexscreener/events.jsonl \
+  --events runs/collect-solana-rpc/events.jsonl \
+  --out runs/fixture.jsonl
+```
+
+It keeps DexScreener `pair_snapshot` events (the highest-liquidity pool per mint and time) and Solana RPC
+`mint_authority` events as snapshots. Other events, including `collection_error` and all Jupiter events, are
+skipped. It prints `written` and `skipped` counts per source and kind.
+
+## 3. Replay
+
+```sh
+quant-lab replay \
+  --fixture runs/fixture.jsonl \
+  --strategy configs/strategies/bramo-v1.toml \
+  --exits configs/strategies/bramo-v1-exits.toml \
+  --out runs/replay-bramo-v1
+```
+
+Optional: `--starting-cash` (default 1000), `--latency-seconds` (0), `--max-pool-fraction` (0.01), `--fee-pct`
+(0.003), `--max-slippage-pct` (0.05), `--max-age-seconds` (60).
+
+Replay artifacts, written by `src/solana_quant/evaluation/replay_runner.py`. Replay fails if any of them already
+exists in `--out`, so use a new directory for each run.
+
+| File | Content |
+|---|---|
+| `decisions.jsonl` | one `screening` record per screen (per-gate outcome and reason) and one `exit_intent` record per exit |
+| `summary.json` | `trades`, `realized_pnl`, `ending_cash`, `open_positions`, `rejected_per_gate` |
+| `manifest.json` | sha256 of fixture, strategy and exits, package version, and all parameters |
+| `ledger.sqlite` | the simulated-fill ledger |
+
+## 4. Compare
+
+```sh
+quant-lab compare \
+  --fixture runs/fixture.jsonl \
+  --exits configs/strategies/bramo-v1-exits.toml \
+  --strategy configs/strategies/bramo-v1.toml \
+  --strategy configs/strategies/bramo-v1-creator25.toml \
+  --ablate mint_authority_revoked \
+  --fee-pct 0.003 0.01 \
+  --latency-s 0 5 \
+  --out runs/compare-bramo-v1
+```
+
+- `--strategy` and `--ablate` are repeatable (one value per flag). Each `--ablate` gate name must exist in at least
+  one strategy; it adds a variant of each strategy that has that gate, with the gate removed.
+- `--fee-pct` and `--latency-s` take one or more values each. Every variant, plus a cash baseline, runs at every
+  fee/latency combination. Defaults are 0.003 and 0.
+- Optional: `--starting-cash` (default 1000), `--max-slippage-pct` (0.05).
+
+Outputs in `--out` (written by `src/solana_quant/evaluation/compare.py`): `comparison.json`, `comparison.md`, and
+one `run-NNN/` directory per run containing the replay artifacts above. `--out` must be a new directory.
