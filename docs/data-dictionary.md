@@ -16,9 +16,9 @@ Keys are copied from the DexScreener pair object, with null values dropped; a ke
 | `marketCap` | number, as received | Market capitalisation in USD | `src/solana_quant/collect/dexscreener.py` |
 | `priceChange` | object, as received | Price change in percent by window (e.g. `h1`) | `src/solana_quant/collect/dexscreener.py` |
 | `liquidity` | object | Pool liquidity, holding whichever of `usd`, `base`, `quote` were sent | `src/solana_quant/collect/dexscreener.py` |
-| `liquidity.usd` | number, as received | Pool liquidity in USD | `src/solana_quant/collect/dexscreener.py` |
-| `liquidity.base` | number, as received | Base-token reserve of the pool | `src/solana_quant/collect/dexscreener.py` |
-| `liquidity.quote` | number, as received | Quote-token reserve of the pool | `src/solana_quant/collect/dexscreener.py` |
+| `usd` | number, as received | Child of `liquidity`: pool liquidity in USD | `src/solana_quant/collect/dexscreener.py` |
+| `base` | number, as received | Child of `liquidity`: base-token reserve of the pool | `src/solana_quant/collect/dexscreener.py` |
+| `quote` | number, as received | Child of `liquidity`: quote-token reserve of the pool | `src/solana_quant/collect/dexscreener.py` |
 
 ## jupiter `quote`
 
