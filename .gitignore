@@ -8,6 +8,7 @@ __pycache__/
 *.db
 data/raw/
 data/cache/
+data/internal/
 runs/
 .pytest_cache/
 .ruff_cache/
