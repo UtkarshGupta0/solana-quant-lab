@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from solana_quant import __version__
+from solana_quant.collect import jupiter
 from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
 from solana_quant.evaluation.compare import run_comparison
 from solana_quant.evaluation.replay_runner import (
@@ -73,9 +74,13 @@ def main(argv: list[str] | None = None) -> int:
         "--max-slippage-pct", type=_decimal_arg, default=DEFAULT_SLIPPAGE,
         help="maximum slippage fraction (0.01 means 1%%)",
     )
-    collection = commands.add_parser("collect", help="poll public DexScreener snapshots")
+    collection = commands.add_parser("collect", help="poll DexScreener snapshots or Jupiter quotes")
+    collection.add_argument("--source", choices=("dexscreener", jupiter.SOURCE), default="dexscreener")
     collection.add_argument("--config", required=True, type=Path, help="collector TOML settings")
-    collection.add_argument("--tokens", required=True, type=Path, help="one token or pair:ADDRESS per line")
+    collection.add_argument(
+        "--tokens", required=True, type=Path,
+        help="one token or pair:ADDRESS per line for DexScreener, or INPUT_MINT OUTPUT_MINT AMOUNT for Jupiter",
+    )
     collection.add_argument("--out", required=True, type=Path, help="directory for append-only JSONL outputs")
     collection.add_argument("--duration", type=float, metavar="S", help="shorten the configured run to S seconds")
     collection.add_argument("--dry-run", action="store_true", help="print the polling order without making requests")
@@ -107,8 +112,22 @@ def main(argv: list[str] | None = None) -> int:
             compare.error(str(error))
     elif args.command == "collect":
         try:
-            config = CollectionConfig.load(args.config)
-            lookups = read_lookups(args.tokens)
+            out = args.out
+            decoder = None
+            if args.source == jupiter.SOURCE:
+                config = jupiter.JupiterConfig.load(args.config)
+                lookups = jupiter.read_jupiter_lookups(args.tokens)
+                decoder = jupiter.quote_events
+                internal = Path.cwd() / "data" / "internal"
+                out = out.resolve()
+                if not out.is_relative_to(internal) or any(
+                    not (out / name).resolve().is_relative_to(internal)
+                    for name in ("raw.jsonl", "events.jsonl", "runs.jsonl")
+                ):
+                    raise ValueError("Jupiter --out must resolve inside data/internal")
+            else:
+                config = CollectionConfig.load(args.config)
+                lookups = read_lookups(args.tokens)
             if args.dry_run:
                 for lookup in lookups:
                     print(f"GET {lookup.url}")
@@ -116,11 +135,11 @@ def main(argv: list[str] | None = None) -> int:
                 from solana_quant.collect.http_transport import HttpTransport
 
                 collect(
-                    config, lookups, args.out,
+                    config, lookups, out, source=args.source, decoder=decoder,
                     transport=HttpTransport(config.allowed_hosts, user_agent=config.user_agent),
                     clock=SystemClock(), duration=args.duration,
                 )
-        except (ValueError, OSError, OverflowError) as error:
+        except (ValueError, OSError, OverflowError, RuntimeError) as error:
             collection.error(str(error))
     return 0
 
