@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from solana_quant import __version__
+from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
 from solana_quant.evaluation.compare import run_comparison
 from solana_quant.evaluation.replay_runner import (
     DEFAULT_CASH,
@@ -72,6 +73,12 @@ def main(argv: list[str] | None = None) -> int:
         "--max-slippage-pct", type=_decimal_arg, default=DEFAULT_SLIPPAGE,
         help="maximum slippage fraction (0.01 means 1%%)",
     )
+    collection = commands.add_parser("collect", help="poll public DexScreener snapshots")
+    collection.add_argument("--config", required=True, type=Path, help="collector TOML settings")
+    collection.add_argument("--tokens", required=True, type=Path, help="one token or pair:ADDRESS per line")
+    collection.add_argument("--out", required=True, type=Path, help="directory for append-only JSONL outputs")
+    collection.add_argument("--duration", type=float, metavar="S", help="shorten the configured run to S seconds")
+    collection.add_argument("--dry-run", action="store_true", help="print the polling order without making requests")
     args = parser.parse_args(argv)
     if args.command == "replay":
         try:
@@ -98,6 +105,22 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (ValueError, OSError, OverflowError) as error:
             compare.error(str(error))
+    elif args.command == "collect":
+        try:
+            config = CollectionConfig.load(args.config)
+            lookups = read_lookups(args.tokens)
+            if args.dry_run:
+                for lookup in lookups:
+                    print(f"GET {lookup.url}")
+            else:
+                from solana_quant.collect.http_transport import HttpTransport
+
+                collect(
+                    config, lookups, args.out, transport=HttpTransport(config.allowed_hosts),
+                    clock=SystemClock(), duration=args.duration,
+                )
+        except (ValueError, OSError, OverflowError) as error:
+            collection.error(str(error))
     return 0
 
 

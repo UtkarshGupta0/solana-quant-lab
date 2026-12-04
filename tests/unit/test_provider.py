@@ -29,6 +29,8 @@ def test_package_imports_no_network_modules(tmp_path):
     src = Path(__file__).resolve().parents[2] / "src"
     blocked = {"socket", "_socket", "http", "urllib"}
     for path in (src / "solana_quant").rglob("*.py"):
+        if path == src / "solana_quant" / "collect" / "http_transport.py":
+            continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
             if isinstance(node, ast.Import):
                 assert all(alias.name.partition(".")[0] not in blocked for alias in node.names), path
@@ -47,6 +49,8 @@ sys.path.insert(0, sys.argv[1])
 for module in (
     "solana_quant",
     "solana_quant.cli",
+    "solana_quant.collect.dexscreener",
+    "solana_quant.collect.collector",
     "solana_quant.data",
     "solana_quant.data.provider",
     "solana_quant.features",
