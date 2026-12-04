@@ -1,0 +1,43 @@
+# Lead-run evidence, 2026-12-04T22:47:28Z, revision 04a0d0b, Python Python 3.12.13
+
+$ python -m pytest -q -p no:cacheprovider
+........................                                                 [100%]
+240 passed in 2.50s
+exit=0
+
+$ ruff check --no-cache .
+All checks passed!
+exit=0
+
+$ quant-lab replay --fixture tests/fixtures/replay/screening.jsonl --strategy configs/strategies/bramo-v1.toml --exits configs/strategies/bramo-v1-exits.toml --out run1
+exit=0
+
+$ quant-lab replay --fixture tests/fixtures/replay/screening.jsonl --strategy configs/strategies/bramo-v1.toml --exits configs/strategies/bramo-v1-exits.toml --out run2
+exit=0
+
+$ sha256sum run1/{decisions.jsonl,summary.json,manifest.json} run2/{...}
+667a5823587d776e3b1ae966198c4139e3fa5df848cef5c5f8716461d232de2b  run1/decisions.jsonl
+0114df46fa3dd1fa2feb9f32db8219533376e62bbeccc4bc717e37e504c3c6d1  run1/summary.json
+3935e83849a390c7dc2e60fdec5696e4a2cfb54d339da4a39d4fa9fd3732c20c  run1/manifest.json
+667a5823587d776e3b1ae966198c4139e3fa5df848cef5c5f8716461d232de2b  run2/decisions.jsonl
+0114df46fa3dd1fa2feb9f32db8219533376e62bbeccc4bc717e37e504c3c6d1  run2/summary.json
+3935e83849a390c7dc2e60fdec5696e4a2cfb54d339da4a39d4fa9fd3732c20c  run2/manifest.json
+
+$ cat run1/summary.json
+{"ending_cash": "990.89199669", "open_positions": {"synthetic-profit": {"cost_basis": "15.00000000", "qty": "14.94754865", "realized_pnl": "5.89199669"}}, "realized_pnl": "5.89199669", "rejected_per_gate": {"creator_pct": 1, "freeze_authority_revoked": 1, "heat": 1, "insider_bundle_pct": 1, "liquidity_usd": 1, "listed_wallet_sells_60m": 1, "lp_locked_or_burned_pct": 1, "mint_authority_revoked": 2, "net_buys_5m": 1, "price_change_1h_pct": 1, "qualifying_wallets_holding": 1, "token_age_min": 1, "top10_pct": 1}, "trades": 2}
+
+
+$ grep -rniE "keypair|private.?key|secret.?key|sign(ed|ing|ature)?\b|sendTransaction|send_transaction|wallet" src/
+src/solana_quant/collect/solana_rpc.py:76:        raise ValueError("mint decimals must be an unsigned byte")
+src/solana_quant/collect/solana_rpc.py:78:        raise ValueError("mint supply must be an unsigned integer string")
+src/solana_quant/screening/config.py:12:# This observation counts sales of the screened mint by listed wallets over 60 minutes.
+src/solana_quant/screening/config.py:13:SALE_FIELD = "listed_wallet_sells_60m"
+src/solana_quant/screening/config.py:16:    "creator_pct", "top10_pct", "qualifying_wallets_holding", SALE_FIELD,
+exit=0
+
+$ grep -rnE "^\s*(import|from)\s+(urllib|http|socket|ssl|requests|httpx|aiohttp)" src/
+src/solana_quant/collect/http_transport.py:5:from http.client import HTTPException
+src/solana_quant/collect/http_transport.py:7:from urllib.error import HTTPError
+src/solana_quant/collect/http_transport.py:8:from urllib.parse import urlencode, urlsplit
+src/solana_quant/collect/http_transport.py:9:from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+exit=0
