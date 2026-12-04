@@ -2,7 +2,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
 import pytest
@@ -84,7 +84,13 @@ def test_replay_screening_and_determinism(tmp_path):
     assert [record["reason"] for record in records if record["type"] == "exit_intent"] == ["take_profit_1"]
     assert summary["trades"] == 2
     assert Decimal(summary["realized_pnl"]) > 0
-    assert summary["ending_cash"] == balances[0][1]
+    assert summary["ending_cash"] == format(
+        Decimal(balances[0][1]).quantize(Decimal("1E-8"), rounding=ROUND_HALF_EVEN), "f",
+    )
+    reported = [summary["ending_cash"], summary["realized_pnl"]]
+    for position in summary["open_positions"].values():
+        reported.extend(position.values())
+    assert all(-Decimal(value).as_tuple().exponent <= 8 for value in reported)
     assert Decimal(summary["open_positions"]["synthetic-profit"]["qty"]) > 0
     assert summary["rejected_per_gate"]["mint_authority_revoked"] == 2
     assert summary["rejected_per_gate"]["freeze_authority_revoked"] == 1
