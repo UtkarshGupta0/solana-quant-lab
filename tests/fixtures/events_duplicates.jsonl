@@ -1,0 +1,4 @@
+{"source":"synthetic","kind":"trade","mint":"synthetic-mint-A","event_time":"2026-01-01T00:00:00Z","known_time":"2026-01-01T00:00:01Z","slot":null,"payload":{"id":"a","price":1},"schema_version":1}
+{"source":"synthetic","kind":"trade","mint":"synthetic-mint-A","event_time":"2026-01-01T00:00:00Z","known_time":"2026-01-01T00:00:01Z","slot":null,"payload":{"id":"a","price":1},"schema_version":1}
+{"source":"synthetic","kind":"trade","mint":"synthetic-mint-A","event_time":"2026-01-01T00:00:00Z","known_time":"2026-01-01T00:00:01Z","slot":0,"payload":{"id":"b","price":2},"schema_version":1}
+{"source":"synthetic","kind":"trade","mint":"synthetic-mint-B","event_time":"2025-12-31T23:59:59Z","known_time":"2026-01-01T00:00:02Z","slot":1,"payload":{"id":"c","price":3},"schema_version":1}
