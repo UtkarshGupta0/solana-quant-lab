@@ -1,0 +1,252 @@
+"""Replay events offline in replay order.
+
+At each event's known_time, screen its mint if it is not held. A pass
+submits a flat 25-unit simulated buy when DailyRiskGuard permits entry
+and the watcher entry snapshot is verifiable. Only FILLED or PARTIAL
+buys open positions. Evaluate held positions with the watcher on each
+event at or after entry fill time, and route exit intents through simulate.
+Failed exits leave the position and prior watcher state available for retry.
+
+Defaults are 1,000 cash units, zero latency, 0.3% fees, a 1% pool cap,
+5% slippage, and 60 seconds of freshness for each consumed market field.
+Execution resolves synchronously against the fixture as of the fill time.
+The decision log identifies screening verdicts and exit intents by type.
+"""
+
+import hashlib
+import json
+from collections import Counter
+from collections.abc import Mapping
+from contextlib import closing
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta
+from decimal import Context, Decimal, InvalidOperation
+from pathlib import Path
+
+from solana_quant import __version__, screening, watcher
+from solana_quant.data import load_fixture, replay
+from solana_quant.features import FieldValue, MarketState, MarketStateConfig
+from solana_quant.screening.engine import DERIVED_INPUTS
+from solana_quant.simulator.execution import (
+    ExecutionParams,
+    ExecutionResult,
+    ExecutionStatus,
+    Order,
+    simulate,
+)
+from solana_quant.simulator.ledger import Ledger, _add, _multiply, _subtract
+
+BUY_SIZE = Decimal(25)
+DEFAULT_CASH = Decimal(1000)
+DEFAULT_EXECUTION = ExecutionParams(timedelta(0), Decimal("0.01"), Decimal("0.003"))
+DEFAULT_SLIPPAGE = Decimal("0.05")
+DEFAULT_MAX_AGE_SECONDS = 60
+WATCH_AND_EXECUTION_FIELDS = {
+    "price_usd", "liquidity_usd", "creator_sells_since_entry",
+    "top10_single_holder_sale_pct_of_supply", "buys_5m", "sells_5m",
+    "reserve_quote", "reserve_token",
+}
+FILL_STATUSES = {ExecutionStatus.FILLED, ExecutionStatus.PARTIAL}
+
+
+@dataclass
+class Holding:
+    position: watcher.WatchedPosition
+    original_qty: Decimal
+    state: watcher.WatcherState
+
+
+def _json(record: dict) -> str:
+    return json.dumps(record, sort_keys=True, allow_nan=False) + "\n"
+
+
+def _execution_record(result: ExecutionResult) -> dict:
+    return {
+        "status": result.status,
+        "reason": result.reason,
+        "fill_id": result.fill_id if result.status in FILL_STATUSES else None,
+        "eval_time": result.eval_time.isoformat(),
+    }
+
+
+def _entry_snapshot(market: MarketState, mint: str, t: datetime) -> watcher.WatchedPosition | None:
+    values = []
+    for field in ("price_usd", "liquidity_usd"):
+        observation = market.require(mint, t, field)
+        if not isinstance(observation, FieldValue):
+            return None
+        try:
+            value = Decimal(str(observation.value))
+        except InvalidOperation:
+            return None
+        if not value.is_finite() or value <= 0:
+            return None
+        values.append(value)
+    return watcher.WatchedPosition(mint, t, *values)
+
+
+def run_replay(
+    fixture: Path,
+    strategy: Path,
+    exits: Path,
+    out: Path,
+    *,
+    starting_cash: Decimal = DEFAULT_CASH,
+    execution: ExecutionParams = DEFAULT_EXECUTION,
+    max_slippage_pct: Decimal = DEFAULT_SLIPPAGE,
+    max_age_seconds: int = DEFAULT_MAX_AGE_SECONDS,
+    max_age: Mapping[str, timedelta] | None = None,
+) -> None:
+    """Write a replay into a fresh set of output files.
+
+    Monetary amounts and quantities are serialized as exact decimal strings.
+    Trades count ledger fills. A gate's rejection count includes abstentions.
+    A supplied max_age mapping overrides individual field defaults.
+    """
+    if not starting_cash.is_finite() or starting_cash < 0:
+        raise ValueError("starting cash must be finite and nonnegative")
+    if not max_slippage_pct.is_finite() or max_slippage_pct < 0:
+        raise ValueError("max slippage must be finite and nonnegative")
+    if not execution.max_pool_fraction.is_finite() or not 0 < execution.max_pool_fraction <= 1:
+        raise ValueError("max pool fraction must be in (0, 1]")
+    if not execution.fee_pct.is_finite() or not 0 <= execution.fee_pct < 1:
+        raise ValueError("fee must be in [0, 1)")
+    if execution.latency < timedelta(0) or max_age_seconds < 0:
+        raise ValueError("latency and max age must be nonnegative")
+
+    strategy_config = screening.load_config(strategy)
+    exit_config = watcher.load_config(exits)
+    fields = WATCH_AND_EXECUTION_FIELDS | {
+        field for gate in strategy_config.gates for field in DERIVED_INPUTS.get(gate.field, (gate.field,))
+    }
+    ages = dict.fromkeys(fields, timedelta(seconds=max_age_seconds))
+    if max_age is not None:
+        ages.update(max_age)
+    events = list(replay(load_fixture(fixture)))
+    market = MarketState(events, MarketStateConfig(ages))
+    manifest = {
+        "fixture_sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
+        "strategy_sha256": strategy_config.rule_version,
+        "exits_sha256": exit_config.rule_version,
+        "package_version": __version__,
+        "parameters": {
+            "starting_cash": str(starting_cash),
+            "buy_size": str(BUY_SIZE),
+            "latency_seconds": execution.latency.total_seconds(),
+            "max_pool_fraction": str(execution.max_pool_fraction),
+            "fee_pct": str(execution.fee_pct),
+            "max_slippage_pct": str(max_slippage_pct),
+            "max_age_seconds": {field: age.total_seconds() for field, age in ages.items()},
+        },
+    }
+
+    out.mkdir(parents=True, exist_ok=True)
+    ledger_path = out / "ledger.sqlite"
+    decisions_path = out / "decisions.jsonl"
+    summary_path = out / "summary.json"
+    manifest_path = out / "manifest.json"
+    for path in (ledger_path, decisions_path, summary_path, manifest_path):
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(f"replay output already exists: {path}")
+    ledger_path.touch(exist_ok=False)
+
+    guard = watcher.DailyRiskGuard(exit_config)
+    rejected = Counter({gate.name: 0 for gate in strategy_config.gates})
+    holdings: dict[str, Holding] = {}
+    realized_pnl = Decimal(0)
+    trades = 0
+
+    with closing(Ledger(ledger_path, starting_cash)) as ledger, decisions_path.open("x", encoding="utf-8") as log:
+        for event in events:
+            mint, t = event.mint, event.known_time
+            if mint not in holdings:
+                verdict = screening.screen(market, mint, t, strategy_config)
+                gates = []
+                for gate in verdict.gates:
+                    if gate.outcome != "pass":
+                        rejected[gate.gate] += 1
+                    gates.append({
+                        "gate": gate.gate,
+                        "outcome": gate.outcome,
+                        "reason": gate.reason or ("threshold_not_met" if gate.outcome == "fail" else None),
+                    })
+                record = {
+                    "type": "screening", "mint": mint, "time": t.isoformat(),
+                    "passed": verdict.passed, "gates": gates, "rule_version": verdict.rule_version,
+                }
+                if verdict.passed:
+                    if not guard.allows_entry(t, len(holdings)):
+                        record["entry"] = {"status": "BLOCKED", "reason": "daily_risk_guard"}
+                    elif (snapshot := _entry_snapshot(market, mint, t + execution.latency)) is None:
+                        record["entry"] = {"status": "BLOCKED", "reason": "invalid_entry_snapshot"}
+                    else:
+                        result = simulate(
+                            Order(f"{event.dedup_key}:buy", mint, "buy", t, BUY_SIZE, max_slippage_pct),
+                            market, ledger, execution,
+                        )
+                        record["entry"] = _execution_record(result)
+                        if result.status in FILL_STATUSES:
+                            holdings[mint] = Holding(snapshot, result.qty, watcher.WatcherState(market))
+                            trades += 1
+                log.write(_json(record))
+                continue
+
+            holding = holdings[mint]
+            if t < holding.position.entered_at:
+                continue
+            decision = watcher.evaluate(holding.position, holding.state, t, exit_config)
+            if not decision.intents:
+                holding.state = decision.state
+                continue
+            for index, intent in enumerate(decision.intents):
+                before = ledger.position(mint)
+                size = before.qty if decision.state.exit_requested else min(
+                    before.qty, _multiply(holding.original_qty, intent.fraction_of_original)
+                )
+                result = simulate(
+                    Order(f"{event.dedup_key}:sell:{index}", mint, "sell", t, size, max_slippage_pct),
+                    market, ledger, execution,
+                )
+                log.write(_json({
+                    "type": "exit_intent", "mint": mint, "time": t.isoformat(),
+                    "reason": intent.reason, "rule_version": intent.rule_version,
+                    "fraction_of_original": str(intent.fraction_of_original),
+                    "execution": _execution_record(result),
+                }))
+                if result.status not in FILL_STATUSES:
+                    continue
+                trades += 1
+                after = ledger.position(mint)
+                delta = _subtract(after.realized_pnl, before.realized_pnl)
+                realized_pnl = _add(realized_pnl, delta)
+                guard.record_realized_pnl(result.eval_time, delta)
+                if not after.qty:
+                    del holdings[mint]
+                    break
+                stages = holding.state.stages_taken
+                if intent.reason.startswith("take_profit_"):
+                    stages = tuple(sorted((*stages, int(intent.reason.rsplit("_", 1)[1]))))
+                holding.state = replace(
+                    holding.state,
+                    peak_price=decision.state.peak_price,
+                    stages_taken=stages,
+                    remaining_fraction=Context(prec=50).divide(after.qty, holding.original_qty),
+                )
+
+        summary = {
+            "trades": trades,
+            "realized_pnl": str(realized_pnl),
+            "ending_cash": str(ledger.cash),
+            "open_positions": {
+                mint: {field: str(value) for field, value in asdict(ledger.position(mint)).items()}
+                for mint in holdings
+            },
+            "rejected_per_gate": dict(rejected),
+        }
+        violations = ledger.reconcile()
+        if violations:
+            raise RuntimeError(f"replay ledger failed reconciliation: {violations}")
+
+    for path, record in ((summary_path, summary), (manifest_path, manifest)):
+        with path.open("x", encoding="utf-8") as stream:
+            stream.write(_json(record))
