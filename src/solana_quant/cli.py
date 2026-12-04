@@ -8,6 +8,7 @@ from pathlib import Path
 from solana_quant import __version__
 from solana_quant.collect import jupiter
 from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
+from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
 from solana_quant.evaluation.replay_runner import (
     DEFAULT_CASH,
@@ -30,6 +31,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="quant-lab", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
+    prepare = commands.add_parser("prepare-data", help="convert DexScreener events to a replay fixture")
+    prepare.add_argument("--events", required=True, action="append", type=Path, help="collector JSONL input")
+    prepare.add_argument("--out", required=True, type=Path, help="output JSONL fixture")
     replay = commands.add_parser(
         "replay", help="run an offline fixture", formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -85,7 +89,15 @@ def main(argv: list[str] | None = None) -> int:
     collection.add_argument("--duration", type=float, metavar="S", help="shorten the configured run to S seconds")
     collection.add_argument("--dry-run", action="store_true", help="print the polling order without making requests")
     args = parser.parse_args(argv)
-    if args.command == "replay":
+    if args.command == "prepare-data":
+        try:
+            written, skipped = prepare_data(args.events, args.out)
+        except (ValueError, OSError) as error:
+            prepare.error(str(error))
+        for label, counts in (("written", written), ("skipped", skipped)):
+            for (source, kind), count in sorted(counts.items()):
+                print(f"{label} {source} {kind}: {count}")
+    elif args.command == "replay":
         try:
             run_replay(
                 args.fixture, args.strategy, args.exits, args.out,

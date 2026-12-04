@@ -15,6 +15,19 @@ class FixtureError(ValueError):
     """An invalid event record in a JSONL fixture."""
 
 
+def _decode_record(line: str) -> dict:
+    record = json.loads(line)
+    if not isinstance(record, dict):
+        raise TypeError("expected an event object")
+    version = record["schema_version"]
+    if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(f"unsupported schema_version {version!r}")
+    record.pop("_comment", None)
+    for name in ("event_time", "known_time"):
+        record[name] = datetime.fromisoformat(record[name])
+    return record
+
+
 def load_fixture(path: str | Path) -> list[Event]:
     """Read versioned events from a local JSONL file."""
     events = []
@@ -24,16 +37,7 @@ def load_fixture(path: str | Path) -> list[Event]:
                 line = raw_line.decode("utf-8")
                 if not line.strip():
                     continue
-                record = json.loads(line)
-                if not isinstance(record, dict):
-                    raise TypeError("expected an event object")
-                version = record["schema_version"]
-                if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
-                    raise ValueError(f"unsupported schema_version {version!r}")
-                record.pop("_comment", None)
-                for name in ("event_time", "known_time"):
-                    record[name] = datetime.fromisoformat(record[name])
-                events.append(Event(**record))
+                events.append(Event(**_decode_record(line)))
             except (ValueError, KeyError, TypeError, RecursionError) as error:
                 raise FixtureError(f"{path}, line {line_number}: {error}") from error
     return events
