@@ -186,3 +186,7 @@ The availability of every item below is **unverified** until the official API do
 - Check the official API docs (S6).
 - Carry out the PumpGrok security and supply-chain audit (brief §3 step 4). It is out of scope for this
   milestone.
+
+## 7. st1ne quality score
+
+Brief §6B gives a subjective cutoff of 80/100 (S-05). The original st1ne post returned HTTP 402. The score cannot be reproduced from the available sources, so the baseline is the screen without the rank.
