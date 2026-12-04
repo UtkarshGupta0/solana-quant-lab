@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.db
+data/raw/
+data/cache/
+runs/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.orchestration/
