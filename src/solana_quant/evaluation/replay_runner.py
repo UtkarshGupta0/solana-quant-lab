@@ -1,21 +1,24 @@
 """Replay events offline in replay order.
 
-At each event's known_time, screen its mint if it is not held. A pass
-submits a flat 25-unit simulated buy when DailyRiskGuard permits entry
-and the watcher entry snapshot is verifiable. Only FILLED or PARTIAL
-buys open positions. Evaluate held positions with the watcher on each
-event at or after entry fill time, and route exit intents through simulate.
+At each event's known_time, screen its mint if it is neither held nor
+pending. A pass can submit a flat 25-unit simulated buy if DailyRiskGuard
+permits entry. A buy needs a verifiable watcher snapshot at fill time and
+a FILLED or PARTIAL outcome to open a position. Evaluate held positions with
+the watcher on eligible events and route exit intents through simulate.
 Failed exits leave the position and prior watcher state available for retry.
 
 Defaults are 1,000 cash units, zero latency, 0.3% fees, a 1% pool cap,
 5% slippage, and 60 seconds of freshness for each consumed market field.
-Execution resolves synchronously against the fixture as of the fill time.
-The decision log identifies screening verdicts and exit intents by type.
+Orders with positive latency settle in fill-time order before decisions at
+that time. Pending buys reserve cash and an open-position slot. Pending
+exits keep their positions held and suppress further exit intents. Replay
+drains pending orders before writing the summary. For positive latency the
+decision log also records order timing, settlement outcomes and cash state.
 """
 
 import hashlib
 import json
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import asdict, dataclass, replace
@@ -35,7 +38,7 @@ from solana_quant.simulator.execution import (
     Order,
     simulate,
 )
-from solana_quant.simulator.ledger import Ledger, _add, _multiply, _subtract
+from solana_quant.simulator.ledger import Fill, Ledger, Position, _add, _multiply, _subtract
 
 BUY_SIZE = Decimal(25)
 DEFAULT_CASH = Decimal(1000)
@@ -55,6 +58,31 @@ class Holding:
     position: watcher.WatchedPosition
     original_qty: Decimal
     state: watcher.WatcherState
+
+
+@dataclass(frozen=True)
+class PendingOrder:
+    order: Order
+    fill_time: datetime
+    exit_reason: str | None = None
+    exit_state: watcher.WatcherState | None = None
+
+    def timing(self) -> dict:
+        return {
+            "order_id": self.order.order_id,
+            "decision_time": self.order.decision_time.isoformat(),
+            "fill_time": self.fill_time.isoformat(),
+        }
+
+
+class ReplayLedger(Ledger):
+    """Expose the recorded fill's exact price for settlement logging."""
+
+    last_fill: Fill | None = None
+
+    def record_fill(self, fill: Fill) -> Fill:
+        self.last_fill = super().record_fill(fill)
+        return self.last_fill
 
 
 def _json(record: dict) -> str:
@@ -159,9 +187,99 @@ def run_replay(
     realized_pnl = Decimal(0)
     trades = 0
 
-    with closing(Ledger(ledger_path, starting_cash)) as ledger, decisions_path.open("x", encoding="utf-8") as log:
+    delayed = execution.latency > timedelta(0)
+    # Replay events are ordered by known_time, and latency is constant.
+    pending: deque[PendingOrder] = deque()
+    pending_buys: set[str] = set()
+    pending_exits: set[str] = set()
+    reserved = Decimal(0)
+
+    with (
+        closing(ReplayLedger(ledger_path, starting_cash)) as ledger,
+        decisions_path.open("x", encoding="utf-8") as log,
+    ):
+        def cash_state() -> dict:
+            return {
+                "cash": str(ledger.cash),
+                "reserved_cash": str(reserved),
+                "available_cash": str(_subtract(ledger.cash, reserved)),
+                "open_positions": sorted(holdings),
+                "realized_pnl": str(realized_pnl),
+            }
+
+        def apply_buy(mint: str, snapshot: watcher.WatchedPosition, result: ExecutionResult) -> None:
+            nonlocal trades
+            holdings[mint] = Holding(snapshot, result.qty, watcher.WatcherState(market))
+            trades += 1
+
+        def apply_exit(
+            mint: str, before: Position, result: ExecutionResult, reason: str, state: watcher.WatcherState
+        ) -> None:
+            nonlocal trades, realized_pnl
+            trades += 1
+            after = ledger.position(mint)
+            delta = _subtract(after.realized_pnl, before.realized_pnl)
+            realized_pnl = _add(realized_pnl, delta)
+            guard.record_realized_pnl(result.eval_time, delta)
+            if not after.qty:
+                del holdings[mint]
+                return
+            holding = holdings[mint]
+            stages = holding.state.stages_taken
+            if reason.startswith("take_profit_"):
+                stages = tuple(sorted((*stages, int(reason.rsplit("_", 1)[1]))))
+            holding.state = replace(
+                holding.state,
+                peak_price=state.peak_price,
+                stages_taken=stages,
+                remaining_fraction=Context(prec=50).divide(after.qty, holding.original_qty),
+            )
+
+        def settle(item: PendingOrder) -> None:
+            nonlocal reserved
+            order = item.order
+            mint = order.mint
+            snapshot = None
+            before = ledger.position(mint)
+            if order.side == "buy":
+                pending_buys.remove(mint)
+                reserved = _subtract(reserved, order.size)
+                snapshot = _entry_snapshot(market, mint, item.fill_time)
+            else:
+                pending_exits.remove(mint)
+
+            fill = None
+            if order.side == "buy" and snapshot is None:
+                outcome = {
+                    "status": "BLOCKED", "reason": "invalid_entry_snapshot", "fill_id": None,
+                    "eval_time": item.fill_time.isoformat(),
+                }
+            else:
+                result = simulate(order, market, ledger, execution)
+                outcome = _execution_record(result)
+                if result.status in FILL_STATUSES:
+                    fill = ledger.last_fill
+                    if snapshot is not None:
+                        apply_buy(mint, snapshot, result)
+                    else:
+                        assert item.exit_reason is not None and item.exit_state is not None
+                        apply_exit(mint, before, result, item.exit_reason, item.exit_state)
+            log.write(_json({
+                "type": "settlement", "mint": mint, "side": order.side,
+                "time": item.fill_time.isoformat(), **item.timing(),
+                "execution": {
+                    **outcome, "qty": str(fill.qty) if fill else None,
+                    "price": str(fill.price) if fill else None,
+                },
+                **cash_state(),
+            }))
+
         for event in events if strategy_config is not None else ():
             mint, t = event.mint, event.known_time
+            while pending and pending[0].fill_time <= t:
+                settle(pending.popleft())
+            if mint in pending_buys or mint in pending_exits:
+                continue
             if mint not in holdings:
                 verdict = (
                     screening.screen(market, mint, t, strategy_config)
@@ -181,19 +299,27 @@ def run_replay(
                     "passed": verdict.passed, "gates": gates, "rule_version": verdict.rule_version,
                 }
                 if verdict.passed:
-                    if not guard.allows_entry(t, len(holdings)):
+                    order = Order(f"{event.dedup_key}:buy", mint, "buy", t, BUY_SIZE, max_slippage_pct)
+                    if not guard.allows_entry(t, len(holdings) + len(pending_buys)):
                         record["entry"] = {"status": "BLOCKED", "reason": "daily_risk_guard"}
-                    elif (snapshot := _entry_snapshot(market, mint, t + execution.latency)) is None:
+                    elif delayed:
+                        if _subtract(ledger.cash, reserved) < order.size:
+                            record["entry"] = {"status": "BLOCKED", "reason": "insufficient_cash"}
+                        else:
+                            item = PendingOrder(order, t + execution.latency)
+                            pending.append(item)
+                            pending_buys.add(mint)
+                            reserved = _add(reserved, order.size)
+                            record["entry"] = {"status": "PENDING", **item.timing()}
+                    elif (snapshot := _entry_snapshot(market, mint, t)) is None:
                         record["entry"] = {"status": "BLOCKED", "reason": "invalid_entry_snapshot"}
                     else:
-                        result = simulate(
-                            Order(f"{event.dedup_key}:buy", mint, "buy", t, BUY_SIZE, max_slippage_pct),
-                            market, ledger, execution,
-                        )
+                        result = simulate(order, market, ledger, execution)
                         record["entry"] = _execution_record(result)
                         if result.status in FILL_STATUSES:
-                            holdings[mint] = Holding(snapshot, result.qty, watcher.WatcherState(market))
-                            trades += 1
+                            apply_buy(mint, snapshot, result)
+                if delayed:
+                    record.update(cash_state())
                 log.write(_json(record))
                 continue
 
@@ -209,35 +335,28 @@ def run_replay(
                 size = before.qty if decision.state.exit_requested else min(
                     before.qty, _multiply(holding.original_qty, intent.fraction_of_original)
                 )
-                result = simulate(
-                    Order(f"{event.dedup_key}:sell:{index}", mint, "sell", t, size, max_slippage_pct),
-                    market, ledger, execution,
-                )
-                log.write(_json({
+                order = Order(f"{event.dedup_key}:sell:{index}", mint, "sell", t, size, max_slippage_pct)
+                record = {
                     "type": "exit_intent", "mint": mint, "time": t.isoformat(),
                     "reason": intent.reason, "rule_version": intent.rule_version,
                     "fraction_of_original": str(intent.fraction_of_original),
-                    "execution": _execution_record(result),
-                }))
-                if result.status not in FILL_STATUSES:
-                    continue
-                trades += 1
-                after = ledger.position(mint)
-                delta = _subtract(after.realized_pnl, before.realized_pnl)
-                realized_pnl = _add(realized_pnl, delta)
-                guard.record_realized_pnl(result.eval_time, delta)
-                if not after.qty:
-                    del holdings[mint]
+                }
+                if delayed:
+                    item = PendingOrder(order, t + execution.latency, intent.reason, decision.state)
+                    pending.append(item)
+                    pending_exits.add(mint)
+                    record["execution"] = {"status": "PENDING", **item.timing()}
+                    log.write(_json({**record, **cash_state()}))
                     break
-                stages = holding.state.stages_taken
-                if intent.reason.startswith("take_profit_"):
-                    stages = tuple(sorted((*stages, int(intent.reason.rsplit("_", 1)[1]))))
-                holding.state = replace(
-                    holding.state,
-                    peak_price=decision.state.peak_price,
-                    stages_taken=stages,
-                    remaining_fraction=Context(prec=50).divide(after.qty, holding.original_qty),
-                )
+                result = simulate(order, market, ledger, execution)
+                log.write(_json({**record, "execution": _execution_record(result)}))
+                if result.status in FILL_STATUSES:
+                    apply_exit(mint, before, result, intent.reason, decision.state)
+                    if mint not in holdings:
+                        break
+
+        while pending:
+            settle(pending.popleft())
 
         summary = {
             "trades": trades,
