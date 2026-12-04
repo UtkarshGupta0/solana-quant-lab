@@ -1,0 +1,209 @@
+import json
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from solana_quant.cli import main
+from solana_quant.data.fixtures import load_fixture, replay
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "tests/fixtures/dexscreener/events.jsonl"
+TIME = "2026-12-04T00:00:00Z"
+LATER = "2026-12-04T00:00:03Z"
+TIME_MS = 1796342400000
+
+
+def _event(payload, **overrides):
+    return {
+        "source": "dexscreener",
+        "kind": "pair_snapshot",
+        "mint": "synthetic",
+        "pool": "pool-a",
+        "event_time": TIME,
+        "known_time": TIME,
+        "schema_version": 1,
+        "payload": payload,
+        **overrides,
+    }
+
+
+def _write(path, *records):
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    return path
+
+
+def _prepare(out, *paths):
+    args = ["prepare-data", "--out", str(out)]
+    for path in paths:
+        args.extend(["--events", str(path)])
+    return main(args)
+
+
+def test_selects_pools_filters_sources_and_sorts(tmp_path, capsys):
+    best = _event({"liquidity": {"usd": 200}}, known_time=LATER, slot=42)
+    other_mint = _event({}, mint="synthetic-other", known_time=LATER)
+    first = _write(
+        tmp_path / "first.jsonl",
+        _event({"liquidity": {"usd": 200}}, pool="pool-z", known_time=LATER),
+        _event({}, kind="collection_error"),
+        _event({"liquidity": {"usd": 0}, "priceUsd": 0}),
+        other_mint,
+    )
+    second = _write(
+        tmp_path / "second.jsonl",
+        best,
+        _event({"liquidity": {"usd": 199}}, pool="pool-0", known_time=LATER),
+        _event({"liquidity": {}}, pool="pool-0", known_time=LATER),
+        _event({}, source="jupiter", kind="quote"),
+        _event({}, source="other", kind="pair_snapshot"),
+        _event({}, kind="snapshot"),
+    )
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, first, second) == 0
+    assert set(capsys.readouterr().out.splitlines()) == {
+        "written dexscreener snapshot: 3",
+        "skipped dexscreener collection_error: 1",
+        "skipped dexscreener pair_snapshot: 3",
+        "skipped dexscreener snapshot: 1",
+        "skipped jupiter quote: 1",
+        "skipped other pair_snapshot: 1",
+    }
+    events = load_fixture(out)
+    assert len(events) == 3
+    assert {(e.source, e.kind, e.schema_version) for e in events} == {("dexscreener", "snapshot", 1)}
+    assert list(replay(events)) == events
+    assert events[0].payload == {"liquidity_usd": 0, "price_usd": 0}
+    winner = next(e for e in events if e.slot == 42)
+    assert winner.pool == "pool-a"
+    assert winner.payload == {"liquidity_usd": 200}
+    assert winner.event_time == datetime.fromisoformat(TIME)
+    assert winner.known_time == datetime.fromisoformat(LATER)
+    original = out.read_bytes()
+    assert _prepare(out, second, first) == 0
+    assert out.read_bytes() == original
+
+
+def test_field_mapping(tmp_path):
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, FIXTURE) == 0
+    alpha, beta = load_fixture(out)
+    assert alpha.mint == "synthetic-alpha"
+    assert alpha.payload == {
+        "price_usd": 0.25,
+        "liquidity_usd": 42000,
+        "vol_5m": 9000,
+        "vol_1h": 30000,
+        "buys_5m": 40,
+        "sells_5m": 15,
+        "price_change_1h_pct": 70,
+        "token_age_min": 20,
+        "reserve_token": 80000,
+        "reserve_quote": 22000,
+    }
+    assert beta.mint == "synthetic-beta"
+
+
+def test_same_pool_and_event_time_can_have_distinct_known_times(tmp_path):
+    early = _event({"priceUsd": 1})
+    late = _event({"priceUsd": 2}, known_time=LATER)
+    source = _write(tmp_path / "source.jsonl", late, early)
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    first, second = load_fixture(out)
+    assert first.known_time == datetime.fromisoformat(TIME)
+    assert second.known_time == datetime.fromisoformat(LATER)
+    assert first.event_time == second.event_time == datetime.fromisoformat(TIME)
+    assert [event.payload["price_usd"] for event in (first, second)] == [1, 2]
+
+
+@pytest.mark.parametrize("payload", [
+    {},
+    {"liquidity": None, "volume": [], "txns": {"m5": False}, "priceChange": "8"},
+    {
+        "priceUsd": "nan",
+        "liquidity": {"usd": float("inf"), "base": True, "quote": 50},
+        "volume": {"m5": "-42", "h1": float("-inf")},
+        "txns": {"m5": {"buys": False, "sells": None}},
+        "priceChange": {"h1": float("nan")},
+        "pairCreatedAt": float("inf"),
+    },
+    {"priceUsd": "bad", "pairCreatedAt": TIME_MS + 1},
+])
+def test_invalid_or_missing_fields_are_omitted(tmp_path, payload):
+    source = _write(tmp_path / "source.jsonl", _event(payload))
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    event, = load_fixture(out)
+    assert event.payload == {}
+
+
+@pytest.mark.parametrize(("payload", "expected"), [
+    (
+        {"priceUsd": 10, "liquidity": {"usd": 50, "base": 5}},
+        {"price_usd": 10, "reserve_token": 5, "liquidity_usd": 50},
+    ),
+    (
+        {"priceUsd": 10, "liquidity": {"usd": 50, "base": 6}},
+        {"price_usd": 10, "reserve_token": 6, "liquidity_usd": 50},
+    ),
+    (
+        {"priceUsd": 1e308, "liquidity": {"usd": 50, "base": -10}},
+        {"price_usd": 1e308, "reserve_token": -10, "liquidity_usd": 50},
+    ),
+    ({"priceUsd": 2, "liquidity": {"usd": 50}}, {"price_usd": 2, "liquidity_usd": 50}),
+    ({"priceUsd": 2, "liquidity": {"base": 5}}, {"price_usd": 2, "reserve_token": 5}),
+    ({"liquidity": {"usd": 50, "base": 5}}, {"liquidity_usd": 50, "reserve_token": 5}),
+    ({"pairCreatedAt": TIME_MS}, {"token_age_min": 0}),
+])
+def test_derived_field_boundaries(tmp_path, payload, expected):
+    source = _write(tmp_path / "source.jsonl", _event(payload))
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    event, = load_fixture(out)
+    assert event.payload == expected
+
+
+@pytest.mark.parametrize("bad_line", [b"{", b"[]", b'{"source":"dexscreener"}', b"\xff"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_malformed_input_leaves_no_partial_output(tmp_path, capsys, bad_line, existing):
+    source = _write(tmp_path / "source.jsonl", _event({}))
+    with source.open("ab") as stream:
+        stream.write(bad_line + b"\n")
+    out = tmp_path / "out.jsonl"
+    if existing:
+        out.write_bytes(b"previous fixture\n")
+    before = set(tmp_path.iterdir())
+    with pytest.raises(SystemExit) as error:
+        _prepare(out, source)
+    assert error.value.code == 2
+    assert f"{source}, line 2" in capsys.readouterr().err
+    assert set(tmp_path.iterdir()) == before
+    if existing:
+        assert out.read_bytes() == b"previous fixture\n"
+
+
+def test_prepared_fixture_replays_and_abstains_on_missing_fields(tmp_path):
+    fixture = tmp_path / "fixture.jsonl"
+    assert _prepare(fixture, FIXTURE) == 0
+    out = tmp_path / "replay"
+    configs = ROOT / "configs/strategies"
+    assert main([
+        "replay", "--fixture", str(fixture), "--strategy", str(configs / "bramo-v1.toml"),
+        "--exits", str(configs / "bramo-v1-exits.toml"), "--out", str(out),
+    ]) == 0
+    decisions = [json.loads(line) for line in (out / "decisions.jsonl").read_text().splitlines()]
+    assert [row["mint"] for row in decisions] == ["synthetic-alpha", "synthetic-beta"]
+    for row in decisions:
+        assert row["type"] == "screening"
+        assert row["passed"] is False
+        assert "entry" not in row
+        gates = {gate["gate"]: gate for gate in row["gates"]}
+        for name in ("top10_pct", "mint_authority_revoked", "freeze_authority_revoked"):
+            assert gates[name]["outcome"] == "abstain"
+            assert gates[name]["reason"] == "field_not_observed"
+        for name in ("token_age_min", "liquidity_usd", "heat", "net_buys_5m", "price_change_1h_pct"):
+            assert gates[name]["outcome"] == "pass"
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["trades"] == 0
+    assert summary["open_positions"] == {}
