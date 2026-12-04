@@ -59,7 +59,7 @@ class ExitConfig:
 
 def _keys(table: object, expected: set[str], label: str) -> None:
     if not isinstance(table, dict):
-        raise ValueError(f"{label}: expected a table")
+        raise TypeError(f"{label}: expected a table")
     if table.keys() != expected:
         raise ValueError(
             f"{label}: missing {sorted(expected - table.keys())}, "
