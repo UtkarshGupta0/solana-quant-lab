@@ -1,4 +1,4 @@
-"""Poll DexScreener lookups and append raw responses, events, and run receipts."""
+"""Poll market data lookups and append raw responses, events, and run receipts."""
 
 import base64
 import hashlib
@@ -7,7 +7,7 @@ import math
 import time
 import tomllib
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import cycle
@@ -73,6 +73,17 @@ def read_lookups(path: Path) -> list[Lookup]:
     return list(dict.fromkeys(lookups))
 
 
+class MarketLookup(Protocol):
+    @property
+    def url(self) -> str: ...
+
+    @property
+    def mint(self) -> str: ...
+
+    @property
+    def pool(self) -> str | None: ...
+
+
 class Transport(Protocol):
     def request(self, method: str, url: str, *, timeout: float) -> tuple[int, bytes]: ...
 
@@ -96,14 +107,16 @@ def _append_json(file: TextIO, record: dict) -> None:
     file.write(json.dumps(record, allow_nan=False) + "\n")
 
 
-def collect(
+def collect[LookupT: MarketLookup](
     config: CollectionConfig,
-    lookups: Sequence[Lookup],
+    lookups: Sequence[LookupT],
     out: Path,
     *,
     transport: Transport,
     clock: Clock,
     duration: float | None = None,
+    source: str = SOURCE,
+    decoder: Callable[[LookupT, bytes, datetime], list[Event]] | None = None,
 ) -> dict:
     if duration is not None:
         _validate_duration(duration)
@@ -115,6 +128,7 @@ def collect(
     last_requested: dict[str, float] = {}
     request_spacing = 60 / config.max_requests_per_minute
     consecutive_forbidden = 0
+    source_label = "DexScreener" if source == SOURCE else source
     run_id = uuid4().hex
     counts = {"requests": 0, "responses": 0, "retries": 0, "snapshots": 0, "errors": 0}
 
@@ -165,21 +179,25 @@ def collect(
                     })
                     if 200 <= status < 300:
                         try:
-                            snapshots = snapshot_events(lookup, body, received)
+                            if decoder is not None:
+                                observations = decoder(lookup, body, received)
+                            elif isinstance(lookup, Lookup):
+                                observations = snapshot_events(lookup, body, received)
+                            else:
+                                raise TypeError("a decoder is required for this lookup")
                         except (TypeError, ValueError, RecursionError) as error:
-                            failure = f"invalid DexScreener response: {error}"
+                            failure = f"invalid {source_label} response: {error}"
                         else:
-                            for snapshot in snapshots:
-                                events.write(snapshot.to_canonical_json() + "\n")
-                            counts["snapshots"] += len(snapshots)
+                            for observation in observations:
+                                events.write(observation.to_canonical_json() + "\n")
+                            counts["snapshots"] += len(observations)
                             break
                     else:
                         failure = f"HTTP {status}"
                         retryable = status == 429 or 500 <= status < 600
 
                 events.write(Event(
-                    source=SOURCE, kind="collection_error", mint=lookup.address,
-                    pool=lookup.address if lookup.by_pair else None,
+                    source=source, kind="collection_error", mint=lookup.mint, pool=lookup.pool,
                     event_time=received, known_time=received, schema_version=SCHEMA_VERSION,
                     payload={"id": f"{run_id}:{counts['requests']}", "url": url, "error": failure},
                 ).to_canonical_json() + "\n")

@@ -22,6 +22,14 @@ class Lookup:
             raise ValueError(f"invalid DexScreener address {self.address!r}")
 
     @property
+    def mint(self) -> str:
+        return self.address
+
+    @property
+    def pool(self) -> str | None:
+        return self.address if self.by_pair else None
+
+    @property
     def path(self) -> str:
         endpoint = "latest/dex/pairs" if self.by_pair else "token-pairs/v1"
         return f"/{endpoint}/solana/{self.address}"
