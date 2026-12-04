@@ -6,6 +6,7 @@ import pytest
 
 from solana_quant.cli import main
 from solana_quant.data.fixtures import load_fixture, replay
+from solana_quant.features.state import MarketState, MarketStateConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests/fixtures/dexscreener/events.jsonl"
@@ -207,3 +208,38 @@ def test_prepared_fixture_replays_and_abstains_on_missing_fields(tmp_path):
     summary = json.loads((out / "summary.json").read_text())
     assert summary["trades"] == 0
     assert summary["open_positions"] == {}
+
+
+@pytest.mark.parametrize("dex_at_rpc_time", [False, True])
+def test_rpc_authorities_join_dex_snapshots_at_known_time(tmp_path, capsys, dex_at_rpc_time):
+    dex = _write(
+        tmp_path / "dex.jsonl",
+        _event({"priceUsd": "1.25"}, known_time=LATER if dex_at_rpc_time else TIME),
+    )
+    flags = {"mint_authority_revoked": True, "freeze_authority_revoked": False}
+    rpc = _write(
+        tmp_path / "rpc.jsonl",
+        _event(
+            {**flags, "decimals": 9, "supply": "1000"},
+            source="solana_rpc", kind="mint_authority", pool=None, known_time=LATER,
+        ),
+    )
+    fixture = tmp_path / "fixture.jsonl"
+    assert _prepare(fixture, dex, rpc) == 0
+    assert set(capsys.readouterr().out.splitlines()) == {
+        "written dexscreener snapshot: 1",
+        "written solana_rpc snapshot: 1",
+    }
+    events = load_fixture(fixture)
+    assert len(events) == 2
+    authority = next(event for event in events if event.source == "solana_rpc")
+    assert authority.kind == "snapshot"
+    assert authority.event_time == datetime.fromisoformat(TIME)
+    assert authority.known_time == datetime.fromisoformat(LATER)
+    assert authority.payload == flags
+
+    state = MarketState(events, MarketStateConfig(max_age={}))
+    assert flags.keys().isdisjoint(state.as_of("synthetic", authority.event_time))
+    assert {
+        field: value.value for field, value in state.as_of("synthetic", authority.known_time).items()
+    } == {"price_usd": 1.25, **flags}

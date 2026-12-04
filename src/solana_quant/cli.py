@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from solana_quant import __version__
-from solana_quant.collect import jupiter
+from solana_quant.collect import jupiter, solana_rpc
 from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
 from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="quant-lab", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
-    prepare = commands.add_parser("prepare-data", help="convert DexScreener events to a replay fixture")
+    prepare = commands.add_parser("prepare-data", help="convert collected events to a replay fixture")
     prepare.add_argument("--events", required=True, action="append", type=Path, help="collector JSONL input")
     prepare.add_argument("--out", required=True, type=Path, help="output JSONL fixture")
     replay = commands.add_parser(
@@ -78,12 +78,17 @@ def main(argv: list[str] | None = None) -> int:
         "--max-slippage-pct", type=_decimal_arg, default=DEFAULT_SLIPPAGE,
         help="maximum slippage fraction (0.01 means 1%%)",
     )
-    collection = commands.add_parser("collect", help="poll DexScreener snapshots or Jupiter quotes")
-    collection.add_argument("--source", choices=("dexscreener", jupiter.SOURCE), default="dexscreener")
+    collection = commands.add_parser("collect", help="poll market data or mint authorities")
+    collection.add_argument(
+        "--source", choices=("dexscreener", jupiter.SOURCE, solana_rpc.SOURCE), default="dexscreener",
+    )
     collection.add_argument("--config", required=True, type=Path, help="collector TOML settings")
     collection.add_argument(
         "--tokens", required=True, type=Path,
-        help="one token or pair:ADDRESS per line for DexScreener, or INPUT_MINT OUTPUT_MINT AMOUNT for Jupiter",
+        help=(
+            "one mint per line for Solana RPC, token or pair:ADDRESS for DexScreener, "
+            "or INPUT_MINT OUTPUT_MINT AMOUNT for Jupiter"
+        ),
     )
     collection.add_argument("--out", required=True, type=Path, help="directory for append-only JSONL outputs")
     collection.add_argument("--duration", type=float, metavar="S", help="shorten the configured run to S seconds")
@@ -137,12 +142,19 @@ def main(argv: list[str] | None = None) -> int:
                     for name in ("raw.jsonl", "events.jsonl", "runs.jsonl")
                 ):
                     raise ValueError("Jupiter --out must resolve inside data/internal")
+            elif args.source == solana_rpc.SOURCE:
+                config = solana_rpc.SolanaRpcConfig.load(args.config)
+                lookups = solana_rpc.read_solana_rpc_lookups(args.tokens)
+                decoder = solana_rpc.mint_authority_events
             else:
                 config = CollectionConfig.load(args.config)
                 lookups = read_lookups(args.tokens)
             if args.dry_run:
                 for lookup in lookups:
-                    print(f"GET {lookup.url}")
+                    if isinstance(lookup, solana_rpc.SolanaRpcLookup):
+                        print(f"{lookup.method} {lookup.url} {lookup.body.decode('utf-8')}")
+                    else:
+                        print(f"GET {lookup.url}")
             else:
                 from solana_quant.collect.http_transport import HttpTransport
 

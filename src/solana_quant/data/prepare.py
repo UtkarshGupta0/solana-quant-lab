@@ -1,8 +1,9 @@
-"""Convert recorded DexScreener pair observations to offline replay snapshots."""
+"""Convert recorded market and mint-authority observations to offline replay snapshots."""
 
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from datetime import datetime
+from itertools import chain
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -11,6 +12,8 @@ from .events import Event
 from .fixtures import FixtureError, _decode_record, _replay_order
 
 _DEX_PAIR = ("dexscreener", "pair_snapshot")
+_RPC_MINT = ("solana_rpc", "mint_authority")
+_AUTHORITY_FLAGS = ("mint_authority_revoked", "freeze_authority_revoked")
 _FIELDS = {
     "liquidity_usd": ("liquidity", "usd"),
     "vol_5m": ("volume", "m5"),
@@ -80,6 +83,9 @@ def _read_events(path: Path) -> Iterator[tuple[Event, tuple[str, str]]]:
                 if group == _DEX_PAIR:
                     record["kind"] = "snapshot"
                     record["payload"] = _snapshot_payload(payload, record["event_time"])
+                elif group == _RPC_MINT:
+                    record["kind"] = "snapshot"
+                    record["payload"] = {field: payload[field] for field in _AUTHORITY_FLAGS if field in payload}
                 else:
                     # Validate the envelope without carrying excluded payloads into replay.
                     record["payload"] = {}
@@ -98,9 +104,13 @@ def _pool_rank(event: Event) -> tuple:
 def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
     """Atomically replace out and count written outputs and skipped inputs by source and kind."""
     selected: dict[tuple[str, datetime], Event] = {}
+    authority_snapshots: list[Event] = []
     skipped: Counts = Counter()
     for path in paths:
         for event, group in _read_events(path):
+            if group == _RPC_MINT:
+                authority_snapshots.append(event)
+                continue
             if group != _DEX_PAIR:
                 skipped[group] += 1
                 continue
@@ -118,7 +128,7 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=out.parent, delete=False) as stream:
             temporary = Path(stream.name)
             # Sorting alone preserves every availability time even when event identities repeat.
-            for event in sorted(selected.values(), key=_replay_order):
+            for event in sorted(chain(selected.values(), authority_snapshots), key=_replay_order):
                 stream.write(event.to_canonical_json() + "\n")
         temporary.replace(out)
         temporary = None
@@ -126,4 +136,6 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     written: Counts = Counter({("dexscreener", "snapshot"): len(selected)})
+    if authority_snapshots:
+        written[("solana_rpc", "snapshot")] = len(authority_snapshots)
     return written, skipped
