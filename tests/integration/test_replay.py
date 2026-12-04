@@ -1,0 +1,138 @@
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from solana_quant import __version__
+from solana_quant.cli import main
+from solana_quant.simulator.ledger import Ledger
+
+ROOT = Path(__file__).resolve().parents[2]
+STRATEGY = ROOT / "configs/strategies/bramo-v1.toml"
+EXITS = ROOT / "configs/strategies/bramo-v1-exits.toml"
+
+
+def _fixture(name):
+    return ROOT / "tests/fixtures/replay" / name
+
+
+def _run(out, fixture_name, *options):
+    return main([
+        "replay", "--fixture", str(_fixture(fixture_name)), "--strategy", str(STRATEGY),
+        "--exits", str(EXITS), "--out", str(out), *options,
+    ])
+
+
+def _read(out):
+    records = [json.loads(line) for line in (out / "decisions.jsonl").read_text().splitlines()]
+    summary = json.loads((out / "summary.json").read_text())
+    return records, summary
+
+
+def _ledger_rows(out):
+    with closing(sqlite3.connect(out / "ledger.sqlite")) as db:
+        return (
+            db.execute("SELECT fill_id, mint, side, timestamp FROM fills ORDER BY rowid").fetchall(),
+            db.execute("SELECT starting_cash, cash FROM balances").fetchall(),
+            db.execute("SELECT * FROM positions ORDER BY mint").fetchall(),
+        )
+
+
+def _check_trace(records, fills):
+    expected = []
+    for record in records:
+        if record["type"] == "screening" and record["passed"]:
+            execution, side = record["entry"], "buy"
+        elif record["type"] == "exit_intent":
+            execution, side = record["execution"], "sell"
+        else:
+            continue
+        if execution["status"] in {"FILLED", "PARTIAL"}:
+            expected.append((execution["fill_id"], record["mint"], side, execution["eval_time"]))
+    assert fills == expected
+
+
+def test_replay_screening_and_determinism(tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    assert _run(first, "screening.jsonl") == _run(second, "screening.jsonl") == 0
+    for name in ("decisions.jsonl", "summary.json", "manifest.json"):
+        assert (first / name).read_bytes() == (second / name).read_bytes()
+
+    records, summary = _read(first)
+    fills, balances, positions = _ledger_rows(first)
+    assert (fills, balances, positions) == _ledger_rows(second)
+    assert {row[1] for row in fills} == {row[0] for row in positions} == {"synthetic-profit"}
+    assert [row[2] for row in fills] == ["buy", "sell"]
+    _check_trace(records, fills)
+
+    screened = [record for record in records if record["type"] == "screening"]
+    assert [record["mint"] for record in screened] == [
+        "synthetic-profit", "synthetic-rejected", "synthetic-stale", "synthetic-stale",
+    ]
+    assert [record["passed"] for record in screened] == [True, False, False, False]
+    assert screened[1]["rule_version"] == hashlib.sha256(STRATEGY.read_bytes()).hexdigest()
+    assert {
+        "gate": "mint_authority_revoked", "outcome": "fail", "reason": "threshold_not_met",
+    } in screened[1]["gates"]
+    assert [
+        gate for gate in screened[-1]["gates"] if gate["outcome"] != "pass"
+    ] == [{"gate": "freeze_authority_revoked", "outcome": "abstain", "reason": "max_age_exceeded"}]
+    assert [record["reason"] for record in records if record["type"] == "exit_intent"] == ["take_profit_1"]
+    assert summary["trades"] == 2
+    assert Decimal(summary["realized_pnl"]) > 0
+    assert summary["ending_cash"] == balances[0][1]
+    assert Decimal(summary["open_positions"]["synthetic-profit"]["qty"]) > 0
+    assert summary["rejected_per_gate"]["mint_authority_revoked"] == 2
+    assert summary["rejected_per_gate"]["freeze_authority_revoked"] == 1
+
+    manifest = json.loads((first / "manifest.json").read_text())
+    assert manifest["package_version"] == __version__
+    for key, path in (
+        ("fixture_sha256", _fixture("screening.jsonl")),
+        ("strategy_sha256", STRATEGY),
+        ("exits_sha256", EXITS),
+    ):
+        assert manifest[key] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert manifest["parameters"]["max_age_seconds"]["freeze_authority_revoked"] == 60
+
+    with closing(Ledger(first / "ledger.sqlite")) as ledger:
+        assert ledger.reconcile() == []
+    with pytest.raises(SystemExit) as failure:
+        _run(first, "screening.jsonl")
+    assert failure.value.code == 2
+    assert (fills, balances, positions) == _ledger_rows(first)
+
+
+@pytest.mark.parametrize("recovered", [False, True])
+def test_vanishing_liquidity_and_exit_retry(tmp_path, recovered):
+    fixture_name = "recovered.jsonl" if recovered else "vanished.jsonl"
+    assert _run(tmp_path, fixture_name) == 0
+    records, summary = _read(tmp_path)
+    failed_exit = records[1]
+    assert failed_exit["type"] == "exit_intent"
+    assert failed_exit["reason"] == "liquidity_drop"
+    assert failed_exit["execution"]["status"] == "NO_FILL"
+    assert failed_exit["execution"]["reason"] == "nonpositive_reserves"
+    assert failed_exit["execution"]["fill_id"] is None
+
+    fills, _, _ = _ledger_rows(tmp_path)
+    _check_trace(records, fills)
+    with closing(Ledger(tmp_path / "ledger.sqlite")) as ledger:
+        assert ledger.reconcile() == []
+        position = ledger.position("synthetic-vanished")
+        if recovered:
+            assert records[2]["execution"]["status"] == "FILLED"
+            assert summary["trades"] == 2
+            assert position.qty == 0
+            assert position.realized_pnl < 0
+            assert summary["open_positions"] == {}
+        else:
+            assert summary["trades"] == 1
+            assert position.qty > 0
+            assert Decimal(summary["realized_pnl"]) == position.realized_pnl == 0
+            assert "synthetic-vanished" in summary["open_positions"]
+            assert Decimal(summary["ending_cash"]) < 1000
