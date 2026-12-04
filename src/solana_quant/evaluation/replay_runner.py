@@ -25,6 +25,7 @@ from pathlib import Path
 
 from solana_quant import __version__, screening, watcher
 from solana_quant.data import load_fixture, replay
+from solana_quant.evaluation.reporting import report_decimal
 from solana_quant.features import FieldValue, MarketState, MarketStateConfig
 from solana_quant.screening.engine import DERIVED_INPUTS
 from solana_quant.simulator.execution import (
@@ -87,7 +88,7 @@ def _entry_snapshot(market: MarketState, mint: str, t: datetime) -> watcher.Watc
 
 def run_replay(
     fixture: Path,
-    strategy: Path,
+    strategy: str | Path | screening.ScreeningConfig | None,
     exits: Path,
     out: Path,
     *,
@@ -99,7 +100,8 @@ def run_replay(
 ) -> None:
     """Write a replay into a fresh set of output files.
 
-    Monetary amounts and quantities are serialized as exact decimal strings.
+    Summary money and quantities are rounded to eight decimal places.
+    Pass an in-memory screening config for ablations or None for a cash baseline.
     Trades count ledger fills. A gate's rejection count includes abstentions.
     A supplied max_age mapping overrides individual field defaults.
     """
@@ -114,10 +116,11 @@ def run_replay(
     if execution.latency < timedelta(0) or max_age_seconds < 0:
         raise ValueError("latency and max age must be nonnegative")
 
-    strategy_config = screening.load_config(strategy)
+    strategy_config = screening.load_config(strategy) if isinstance(strategy, (str, Path)) else strategy
+    gates_config = strategy_config.gates if strategy_config is not None else ()
     exit_config = watcher.load_config(exits)
     fields = WATCH_AND_EXECUTION_FIELDS | {
-        field for gate in strategy_config.gates for field in DERIVED_INPUTS.get(gate.field, (gate.field,))
+        field for gate in gates_config for field in DERIVED_INPUTS.get(gate.field, (gate.field,))
     }
     ages = dict.fromkeys(fields, timedelta(seconds=max_age_seconds))
     if max_age is not None:
@@ -126,7 +129,7 @@ def run_replay(
     market = MarketState(events, MarketStateConfig(ages))
     manifest = {
         "fixture_sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
-        "strategy_sha256": strategy_config.rule_version,
+        "strategy_sha256": strategy_config.rule_version if strategy_config is not None else None,
         "exits_sha256": exit_config.rule_version,
         "package_version": __version__,
         "parameters": {
@@ -151,16 +154,19 @@ def run_replay(
     ledger_path.touch(exist_ok=False)
 
     guard = watcher.DailyRiskGuard(exit_config)
-    rejected = Counter({gate.name: 0 for gate in strategy_config.gates})
+    rejected = Counter({gate.name: 0 for gate in gates_config})
     holdings: dict[str, Holding] = {}
     realized_pnl = Decimal(0)
     trades = 0
 
     with closing(Ledger(ledger_path, starting_cash)) as ledger, decisions_path.open("x", encoding="utf-8") as log:
-        for event in events:
+        for event in events if strategy_config is not None else ():
             mint, t = event.mint, event.known_time
             if mint not in holdings:
-                verdict = screening.screen(market, mint, t, strategy_config)
+                verdict = (
+                    screening.screen(market, mint, t, strategy_config)
+                    if gates_config else screening.Verdict(True, strategy_config.rule_version, ())
+                )
                 gates = []
                 for gate in verdict.gates:
                     if gate.outcome != "pass":
@@ -235,10 +241,13 @@ def run_replay(
 
         summary = {
             "trades": trades,
-            "realized_pnl": str(realized_pnl),
-            "ending_cash": str(ledger.cash),
+            "realized_pnl": report_decimal(realized_pnl),
+            "ending_cash": report_decimal(ledger.cash),
             "open_positions": {
-                mint: {field: str(value) for field, value in asdict(ledger.position(mint)).items()}
+                mint: {
+                    field: report_decimal(value)
+                    for field, value in asdict(ledger.position(mint)).items()
+                }
                 for mint in holdings
             },
             "rejected_per_gate": dict(rejected),
