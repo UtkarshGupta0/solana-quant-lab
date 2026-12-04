@@ -1,0 +1,104 @@
+[[gates]]
+name = "token_age_min"
+field = "token_age_min"
+operator = ">="
+value = 10
+unit = "min"
+source = "docs/source-audit.md B-01; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "liquidity_usd"
+field = "liquidity_usd"
+operator = ">="
+value = 20000
+unit = "USD"
+source = "docs/source-audit.md B-02; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "lp_locked_or_burned_pct"
+field = "lp_locked_or_burned_pct"
+operator = ">="
+value = 90
+unit = "%"
+source = "docs/source-audit.md B-03; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "insider_bundle_pct"
+field = "insider_bundle_pct"
+operator = "<="
+value = 20
+unit = "% of supply"
+source = "docs/source-audit.md B-04; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "creator_pct"
+field = "creator_pct"
+operator = "<="
+value = 5
+unit = "% of supply"
+source = "docs/source-audit.md B-05; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "top10_pct"
+field = "top10_pct"
+operator = "<="
+value = 30
+unit = "% of supply"
+source = "docs/source-audit.md B-06; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "qualifying_wallets_holding"
+field = "qualifying_wallets_holding"
+operator = ">="
+value = 3
+unit = "wallets"
+source = "docs/source-audit.md B-07; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "listed_wallet_sells_60m"
+field = "listed_wallet_sells_60m"
+operator = "<="
+value = 0
+unit = "sales"
+source = "docs/source-audit.md B-08; docs/sources/bramo-article-2026-12-04.md"
+lookback_min = 60
+
+[[gates]]
+name = "heat"
+field = "heat"
+operator = ">="
+value = 3
+unit = "ratio"
+source = "docs/source-audit.md B-09–B-11; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "net_buys_5m"
+field = "net_buys_5m"
+operator = ">"
+value = 0
+unit = "trades"
+source = "docs/source-audit.md B-12; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "price_change_1h_pct"
+field = "price_change_1h_pct"
+operator = "<="
+value = 300
+unit = "%"
+source = "docs/source-audit.md B-13–B-14; docs/sources/bramo-article-2026-12-04.md"
+
+[[gates]]
+name = "mint_authority_revoked"
+field = "mint_authority_revoked"
+operator = "=="
+value = true
+unit = "boolean"
+source = "Milestone 3a screening contract AC1"
+
+[[gates]]
+name = "freeze_authority_revoked"
+field = "freeze_authority_revoked"
+operator = "=="
+value = true
+unit = "boolean"
+source = "Milestone 3a screening contract AC1"
