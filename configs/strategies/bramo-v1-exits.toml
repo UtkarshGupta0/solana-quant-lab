@@ -1,0 +1,73 @@
+# Source-reported parameters. The original article remains unverified.
+
+[liquidity_drop]
+operator = ">="
+value = 30
+unit = "percent_from_entry"
+source = "docs/sources/bramo-article-2026-12-04.md"
+
+[creator_sale]
+operator = ">"
+value = 0
+unit = "sales_since_entry"
+source = "docs/sources/bramo-article-2026-12-04.md"
+
+[top10_holder_sale]
+operator = ">"
+value = 5
+unit = "percent_of_supply"
+source = "docs/sources/bramo-article-2026-12-04.md"
+
+[sell_pressure]
+operator = ">"
+value = 3
+unit = "multiple_of_buys_5m"
+source = "docs/sources/bramo-article-2026-12-04.md"
+
+[price_stop]
+operator = "<="
+value = -25
+unit = "percent_from_entry"
+source = "docs/sources/bramo-article-2026-12-04.md"
+
+[take_profit_1]
+operator = ">="
+value = 50
+unit = "percent_from_entry"
+source = "docs/sources/bramo-article-2026-12-04.md"
+fraction_of_original = 0.4
+
+[take_profit_2]
+operator = ">="
+value = 150
+unit = "percent_from_entry"
+source = "docs/sources/bramo-article-2026-12-04.md"
+fraction_of_original = 0.4
+
+[trailing_stop]
+operator = "<="
+value = -30
+unit = "percent_from_peak"
+source = "docs/sources/bramo-article-2026-12-04.md"
+after_stage = 2
+
+[time_exit]
+operator = ">="
+value = 6
+unit = "hours_since_entry"
+source = "docs/sources/bramo-article-2026-12-04.md"
+peak_gain_operator = "<"
+peak_gain_pct = 20
+peak_gain_unit = "percent_from_entry"
+
+[daily_loss]
+operator = ">="
+value = 50
+unit = "account_units"
+source = "docs/sources/bramo-article-2026-12-04.md"
+
+[max_open]
+operator = ">="
+value = 4
+unit = "positions"
+source = "docs/sources/bramo-article-2026-12-04.md"
