@@ -318,3 +318,100 @@ def test_prepare_creator_percentage_with_insufficient_top10_data(tmp_path, suppl
     assert _prepare(out, source) == 0
     snapshot, = load_fixture(out)
     assert snapshot.payload == expected
+
+
+_SOL = "So11111111111111111111111111111111111111112"
+_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+_HOLDER_TIME = "2026-12-04T00:01:00Z"
+
+
+def _curve_holder(**curve_overrides):
+    return _event({
+        "supply": "100", "accounts": [], "complete_list": True,
+        "curve": {
+            "address": "pool-a", "quote_mint": _SOL, "complete": False,
+            "real_quote_reserves": "2500000000", **curve_overrides,
+        },
+    }, source="helius_holders", kind="holder_snapshot", pool=None,
+        event_time=_HOLDER_TIME, known_time=_HOLDER_TIME)
+
+
+def _curve_price(native="0.0002", quote=_SOL, **event_overrides):
+    return _event({
+        "priceUsd": "0.02", "priceNative": native, "quoteToken": {"address": quote},
+    }, **event_overrides)
+
+
+@pytest.mark.parametrize(("pair", "curve", "expected"), [
+    (_curve_price(), {}, 250),
+    (_curve_price(known_time=_HOLDER_TIME), {}, 250),
+    (None, {"quote_mint": _USDC, "real_quote_reserves": "12500001"}, 12.500001),
+    (_curve_price(), {"complete": True}, None),
+    (_curve_price(), {"quote_mint": "unknown"}, None),
+    (_curve_price(event_time="2026-12-03T23:59:59Z", known_time="2026-12-03T23:59:59Z"), {}, None),
+    (_curve_price(known_time="2026-12-04T00:01:01Z"), {}, None),
+    (_curve_price(pool="other"), {}, None),
+    (_curve_price(mint="other"), {}, None),
+    (_curve_price(quote=_USDC), {}, None),
+    (_curve_price(native="0"), {}, None),
+    (_curve_price(native="Infinity"), {}, None),
+    (_curve_price(native="1_0"), {}, None),
+    (_curve_price(native="0.000000000000000000000000000000000000000002"), {}, 2.5e40),
+])
+def test_curve_liquidity(tmp_path, pair, curve, expected):
+    records = [_curve_holder(**curve)]
+    if pair is not None:
+        records.append(pair)
+    source = _write(tmp_path / "source.jsonl", *records)
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    holder = next(event for event in load_fixture(out) if event.source == "helius_holders")
+    assert holder.payload == ({"top10_pct": 0} if expected is None else {
+        "top10_pct": 0, "liquidity_usd": expected,
+    })
+
+
+def test_latest_qualifying_curve_price_survives_pool_selection(tmp_path):
+    source = _write(
+        tmp_path / "source.jsonl", _curve_holder(),
+        _curve_price(native="0.0001", known_time=LATER),
+        _event({"priceUsd": "1"}, pool="pool-0", known_time=LATER),
+        _curve_price(),
+        _curve_price(native="0", known_time=_HOLDER_TIME),
+    )
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    snapshots = load_fixture(out)
+    latest_price_time = datetime.fromisoformat(LATER)
+    assert [event.pool for event in snapshots if event.known_time == latest_price_time] == ["pool-0"]
+    holder = next(event for event in snapshots if event.source == "helius_holders")
+    assert holder.payload["liquidity_usd"] == 500
+
+
+def test_holder_curve_preserves_observed_dex_liquidity(tmp_path):
+    source = _write(
+        tmp_path / "source.jsonl",
+        _event({"liquidity": {"usd": 200}}),
+        _curve_holder(quote_mint=_USDC),
+        _curve_holder(complete=True),
+    )
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    dex, *holders = load_fixture(out)
+    assert dex.payload == {"liquidity_usd": 200}
+    assert len(holders) == 2
+    assert all("liquidity_usd" not in holder.payload for holder in holders)
+
+
+def test_pair_quote_metadata_preserves_prepared_bytes(tmp_path):
+    enriched = []
+    for line in FIXTURE.read_text().splitlines():
+        record = json.loads(line)
+        if record["kind"] == "pair_snapshot":
+            record["payload"].update(priceNative="0.0002", quoteToken={"address": _SOL})
+        enriched.append(record)
+    source = _write(tmp_path / "enriched.jsonl", *enriched)
+    baseline = tmp_path / "baseline.jsonl"
+    out = tmp_path / "out.jsonl"
+    assert _prepare(baseline, FIXTURE) == _prepare(out, source) == 0
+    assert out.read_bytes() == baseline.read_bytes()

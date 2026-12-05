@@ -73,9 +73,14 @@ def snapshot_events(lookup: Lookup, body: bytes, received_time: datetime) -> lis
             pool = lookup.address if lookup.by_pair else None
         payload = {
             key: _without_null_fields(pair[key])
-            for key in ("priceUsd", "volume", "txns", "pairCreatedAt", "fdv", "marketCap", "priceChange")
+            for key in (
+                "priceUsd", "priceNative", "volume", "txns", "pairCreatedAt", "fdv", "marketCap", "priceChange",
+            )
             if pair.get(key) is not None
         }
+        quote_token = pair.get("quoteToken")
+        if isinstance(quote_token, dict) and quote_token.get("address") is not None:
+            payload["quoteToken"] = {"address": _without_null_fields(quote_token["address"])}
         liquidity = pair.get("liquidity")
         if isinstance(liquidity, dict):
             retained = {

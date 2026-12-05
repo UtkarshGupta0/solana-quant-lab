@@ -129,6 +129,8 @@ def test_snapshot_paths_and_payloads():
     assert (snapshot.mint, snapshot.pool) == ("SyntheticMint", "SyntheticPair")
     assert snapshot.payload == {
         "priceUsd": "0.002",
+        "priceNative": "0.00002",
+        "quoteToken": {"address": "SyntheticQuote"},
         "liquidity": {"usd": 42.5, "base": 19, "quote": 2},
         "priceChange": {"h1": -12},
         "volume": {"m5": 0, "futureWindow": 12},

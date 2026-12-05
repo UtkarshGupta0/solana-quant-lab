@@ -309,3 +309,31 @@ def test_repeated_polls_respect_per_mint_interval(tmp_path):
 def test_stops_after_three_consecutive_forbidden_responses(tmp_path):
     receipt, _ = _collect(tmp_path, [403, 403, 403], max_requests=10)
     assert (receipt["stop_reason"], receipt["requests"], receipt["errors"]) == ("forbidden", 3, 3)
+
+
+@pytest.mark.parametrize(("length", "quote", "account_count", "expected_quote"), [
+    (48, b"", 1, None),
+    (49, b"", 1, "So11111111111111111111111111111111111111112"),
+    (114, b"\x07" * 31, 1, "So11111111111111111111111111111111111111112"),
+    (115, bytes(32), 1, "So11111111111111111111111111111111111111112"),
+    (115, CREATOR_BYTES, 1, CREATOR),
+    (115, CREATOR_BYTES, 2, None),
+    (115, CREATOR_BYTES, 0, None),
+])
+def test_curve_account_payload(tmp_path, length, quote, account_count, expected_quote):
+    responses = _responses()
+    reserves = (2**64 - 1, 3, 41, 1234567)
+    data = CURVE_DISC + b"".join(value.to_bytes(8, "little") for value in reserves)
+    data = (data + bytes(8) + b"\x01" + bytes(34) + quote)[:length]
+    owners = responses[2]["result"]["value"]
+    owners[0] = _owner(PUMP, data) if account_count == 1 else None
+    if account_count == 2:
+        # This owner has two distinct token accounts in the response.
+        owners[1] = _owner(PUMP, data)
+    _collect(tmp_path, responses)
+    event, = records(tmp_path / "events.jsonl")
+    assert event["payload"]["curve"] == (None if expected_quote is None else {
+        "address": OWNERS[0], "complete": True, "quote_mint": expected_quote,
+        "virtual_token_reserves": str(reserves[0]), "virtual_quote_reserves": str(reserves[1]),
+        "real_token_reserves": str(reserves[2]), "real_quote_reserves": str(reserves[3]),
+    })

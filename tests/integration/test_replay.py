@@ -2,6 +2,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
@@ -9,6 +10,8 @@ import pytest
 
 from solana_quant import __version__
 from solana_quant.cli import main
+from solana_quant.collect.dexscreener import Lookup, snapshot_events
+from solana_quant.data.events import Event
 from solana_quant.simulator.ledger import Ledger
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -142,3 +145,36 @@ def test_vanishing_liquidity_and_exit_retry(tmp_path, recovered):
             assert Decimal(summary["realized_pnl"]) == position.realized_pnl == 0
             assert "synthetic-vanished" in summary["open_positions"]
             assert Decimal(summary["ending_cash"]) < 1000
+
+
+def test_replay_uses_holder_curve_liquidity(tmp_path):
+    time = datetime(2026, 12, 4, tzinfo=UTC)
+    quote_mint = "So11111111111111111111111111111111111111112"
+    dex, = snapshot_events(Lookup("synthetic-curve"), json.dumps([{
+        "pairAddress": "synthetic-pool", "priceUsd": "0.02", "priceNative": "0.0002",
+        "quoteToken": {"address": quote_mint},
+    }]).encode(), time)
+    holder_time = time + timedelta(seconds=1)
+    holder = Event(
+        source="helius_holders", kind="holder_snapshot", mint=dex.mint, schema_version=1,
+        event_time=holder_time, known_time=holder_time,
+        payload={"supply": "100", "accounts": [], "complete_list": True, "curve": {
+            "address": dex.pool, "quote_mint": quote_mint, "complete": False,
+            "real_quote_reserves": "500000000000",
+        }},
+    )
+    raw = tmp_path / "raw.jsonl"
+    raw.write_text("\n".join(event.to_canonical_json() for event in (holder, dex)) + "\n")
+    prepared = tmp_path / "prepared.jsonl"
+    assert main(["prepare-data", "--events", str(raw), "--out", str(prepared)]) == 0
+    out = tmp_path / "replay"
+    assert main([
+        "replay", "--fixture", str(prepared), "--strategy", str(STRATEGY),
+        "--exits", str(EXITS), "--out", str(out),
+    ]) == 0
+    records, _ = _read(out)
+    liquidity = [
+        next(gate["outcome"] for gate in record["gates"] if gate["gate"] == "liquidity_usd")
+        for record in records if record["type"] == "screening"
+    ]
+    assert liquidity == ["abstain", "pass"]
