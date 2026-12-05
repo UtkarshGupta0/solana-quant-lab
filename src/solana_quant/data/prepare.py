@@ -1,10 +1,10 @@
 """Convert recorded market, mint-authority and holder observations to offline replay snapshots."""
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal, DecimalException, localcontext
 from itertools import chain
@@ -16,6 +16,7 @@ from solana_quant.collect import WRAPPED_SOL_MINT
 
 from .events import Event
 from .fixtures import FixtureError, _decode_record, _replay_order
+from .wallets import load_wallets
 
 _DEX_PAIR = ("dexscreener", "pair_snapshot")
 _RPC_MINT = ("solana_rpc", "mint_authority")
@@ -23,6 +24,7 @@ _BUNDLE = ("pump_bundle", "bundle")
 _HOLDERS = ("helius_holders", "holder_snapshot")
 _USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 _MAX_PRICE_AGE = timedelta(seconds=60)
+_WALLET_SALE_WINDOW = timedelta(minutes=60)
 _DECIMAL_PRICE = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _AUTHORITY_FLAGS = ("mint_authority_revoked", "freeze_authority_revoked")
 _FIELDS = {
@@ -126,6 +128,47 @@ def _bundle_percentage(payload: dict, wallets: frozenset[str]) -> float | None:
         return float(Decimal(100 * known) / Decimal(supply))
 
 
+@dataclass(frozen=True)
+class _WalletObservation:
+    event: Event
+    amounts: dict[str, int]
+    complete: bool
+
+    @property
+    def known_time(self) -> datetime:
+        return self.event.known_time
+
+
+def _wallet_observation(event: Event, holder: dict, listed: set[str]) -> _WalletObservation:
+    amounts: Counter[str] = Counter()
+    for account in holder["accounts"]:
+        owner = account["owner"]
+        if account["exclusion"] is None and owner in listed:
+            amounts[owner] += int(account["amount"])
+    return _WalletObservation(event, dict(amounts), holder["complete_list"])
+
+
+def _wallet_sales(history: list[_WalletObservation], active: frozenset[str], time: datetime) -> int | None:
+    start = bisect_left(history, -_WALLET_SALE_WINDOW, key=lambda row: row.known_time - time)
+    stop = bisect_right(history, time, key=lambda row: row.known_time)
+    peaks: dict[str, int] = {}
+    sellers = set()
+    for row in history[start:stop]:
+        for address in active:
+            amount = row.amounts.get(address)
+            if amount is None:
+                if address not in peaks:
+                    continue
+                if not row.complete:
+                    return None
+                amount = 0
+            peak = peaks.get(address, 0)
+            if amount < peak:
+                sellers.add(address)
+            peaks[address] = max(peak, amount)
+    return len(sellers)
+
+
 def _positive_price(value: object) -> Decimal | None:
     if type(value) in (int, float):
         value = str(value)
@@ -203,17 +246,25 @@ def _pool_rank(event: Event) -> tuple:
     return -liquidity, event.pool is None, event.pool or "", event.to_canonical_json()
 
 
-def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
+def prepare_data(paths: Iterable[Path], out: Path, wallets: Path | None = None) -> tuple[Counts, Counts]:
     """Atomically replace out and count written outputs and skipped inputs by source and kind."""
+    wallet_list = load_wallets(wallets) if wallets is not None else None
+    listed = {row.address for row in wallet_list.intervals} if wallet_list else set()
+    wallet_history: dict[str, list[_WalletObservation]] = defaultdict(list)
     selected: dict[tuple[str, datetime], Event] = {}
-    enrichment_snapshots: list[tuple[Event, dict | None]] = []
+    enrichment_snapshots: list[tuple[Event, dict | None, _WalletObservation | None]] = []
     bundles: dict[str, list[tuple[datetime, frozenset[str]]]] = defaultdict(list)
     curve_prices: CurvePrices = defaultdict(list)
     skipped: Counts = Counter()
     for path in paths:
         for event, group, raw_payload in _read_events(path):
             if group in (_RPC_MINT, _HOLDERS):
-                enrichment_snapshots.append((event, raw_payload if group == _HOLDERS else None))
+                holder = raw_payload if group == _HOLDERS else None
+                observation = None
+                if holder is not None and listed:
+                    observation = _wallet_observation(event, holder, listed)
+                    wallet_history[event.mint].append(observation)
+                enrichment_snapshots.append((event, holder, observation))
                 continue
             if group == _BUNDLE:
                 if raw_payload.get("complete") is True:
@@ -243,14 +294,18 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
     for observations in bundles.values():
         observations.sort(key=lambda observation: observation[0])
 
+    for observations in wallet_history.values():
+        # The replay order can tie for distinct holder payloads with the same identity.
+        observations.sort(key=lambda row: (_replay_order(row.event), row.complete, sorted(row.amounts.items())))
+
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=out.parent, delete=False) as stream:
             temporary = Path(stream.name)
             # Sorting alone preserves every availability time even when event identities repeat.
-            snapshots = chain(((event, None) for event in selected.values()), enrichment_snapshots)
+            snapshots = chain(((event, None, None) for event in selected.values()), enrichment_snapshots)
             dex_liquidity_mints = set()
-            for event, holder in sorted(snapshots, key=lambda snapshot: _replay_order(snapshot[0])):
+            for event, holder, observation in sorted(snapshots, key=lambda snapshot: _replay_order(snapshot[0])):
                 if event.source == _DEX_PAIR[0] and "liquidity_usd" in event.payload:
                     dex_liquidity_mints.add(event.mint)
                 if holder is not None:
@@ -265,6 +320,16 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
                         percentage = _bundle_percentage(holder, history[index - 1][1])
                         if percentage is not None:
                             fields["insider_bundle_pct"] = percentage
+                    if (
+                        observation is not None and wallet_list is not None
+                        and (active := wallet_list.active_at(event.known_time))
+                    ):
+                        fields["qualifying_wallets_holding"] = sum(
+                            observation.amounts.get(address, 0) > 0 for address in active
+                        )
+                        sales = _wallet_sales(wallet_history[event.mint], active, event.known_time)
+                        if sales is not None:
+                            fields["listed_wallet_sells_60m"] = sales
                     event = replace(event, payload=fields)
                 stream.write(event.to_canonical_json() + "\n")
         temporary.replace(out)
@@ -273,5 +338,5 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     written: Counts = Counter({("dexscreener", "snapshot"): len(selected)})
-    written.update((event.source, event.kind) for event, _ in enrichment_snapshots)
+    written.update((event.source, event.kind) for event, _, _ in enrichment_snapshots)
     return written, skipped
