@@ -82,11 +82,15 @@ def main(argv: list[str] | None = None) -> int:
         "--max-slippage-pct", type=_decimal_arg, default=DEFAULT_SLIPPAGE,
         help="maximum slippage fraction (0.01 means 1%%)",
     )
-    evaluate = commands.add_parser("evaluate-decisions", help="evaluate entry decisions offline")
+    evaluate = commands.add_parser("evaluate-decisions", help="evaluate entry decisions")
     evaluate.add_argument("--fixture", required=True, type=Path, help="versioned JSONL input")
     evaluate.add_argument("--strategies", required=True, type=Path, help="directory of screening TOML rules")
     evaluate.add_argument("--exits", required=True, type=Path, help="watcher TOML rules")
     evaluate.add_argument("--out", required=True, type=Path, help="new output directory")
+    jev_mode = evaluate.add_mutually_exclusive_group()
+    jev_mode.add_argument("--enable-jev", action="store_true", help="enable live Jev inference")
+    jev_mode.add_argument("--jev-archive", type=Path, help="replay a Jev attempt archive offline")
+    evaluate.add_argument("--jev-max-calls", type=int, help="maximum live HTTP attempts, including retries")
     collection = commands.add_parser("collect", help="poll market data, mint authorities, or largest token accounts")
     collection.add_argument(
         "--source", choices=(
@@ -144,8 +148,13 @@ def main(argv: list[str] | None = None) -> int:
         except (ValueError, OSError, OverflowError) as error:
             compare.error(str(error))
     elif args.command == "evaluate-decisions":
+        if args.enable_jev != (args.jev_max_calls is not None):
+            evaluate.error("--enable-jev and --jev-max-calls are required together")
         try:
-            run_evaluation(args.fixture, args.strategies, args.exits, args.out)
+            run_evaluation(
+                args.fixture, args.strategies, args.exits, args.out,
+                jev_max_calls=args.jev_max_calls, jev_archive=args.jev_archive,
+            )
         except (ValueError, OSError, TypeError, OverflowError) as error:
             evaluate.error(str(error))
     elif args.command == "pilot":
