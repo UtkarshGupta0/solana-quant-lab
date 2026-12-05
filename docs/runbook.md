@@ -254,13 +254,19 @@ quant-lab pilot --config configs/pilot/graduates-2026-12.toml \
 
 Collector config paths are relative to the pilot TOML. Each round snapshots the sorted mints from recent
 Pump launch and migration events in `tokens/round-N.txt`. The feed runs in parallel with DexScreener, holders,
-and bundle collection. Token collectors start only when they have work. Bundle collection uses the subset
-without a previously observed bundle event.
+bundle, and authority collection. Token collectors start only when they have work. Bundle collection uses the
+subset without a previously observed bundle event. The required `authority` collector uses public Solana RPC
+to record mint and freeze authority snapshots for tracked mints without a prior `solana_rpc` `mint_authority`
+event in `authority/events.jsonl`. It reads those mints from `tokens/round-N-authority.txt`.
+
+The 2026-12-05 pilot ran without the authority collector. Its authority data was backfilled post hoc in a
+labelled sensitivity run.
 
 Before admitting a round, add the cumulative `requests` from the feed, holders, and bundle run receipts to
 the largest increase in that total during a completed round of this invocation. The estimate starts at
-zero. The pilot stops if this sum exceeds the configured budget. DexScreener is excluded. Each counted RPC
-request represents one estimated Helius credit, including retries. This admission rule can overshoot if a
+zero. The pilot stops if this sum exceeds the configured budget. DexScreener and public Solana RPC authority
+requests are excluded. Each counted RPC request represents one estimated Helius credit, including retries.
+This admission rule can overshoot if a
 round costs more than estimated. A terminated collector may also have issued requests before it could
 write a receipt. Check provider usage for billed credits.
 

@@ -7,7 +7,12 @@ which events are observed. Track each mint for 7,200 seconds after a qualifying 
 Run `configs/pilot/graduates-2026-12.toml` for up to 7,200 seconds of round admission in 300-second
 rounds, subject to the 35,000 estimated Helius credit budget. One request, including each retry, counts
 as one estimated credit for feed, holders, and bundles. Record actual receipt totals and the stop reason.
-DexScreener requests do not use Helius credits.
+DexScreener and public Solana RPC authority requests are outside the Helius credit budget.
+
+The authority collector records mint and freeze authority snapshots for tracked mints that lack a prior
+`solana_rpc` `mint_authority` event. It uses the public Solana RPC endpoint, with a cap of 120 requests
+per 300-second round at up to 60 requests per minute. The 2026-12-05 pilot ran without this collector.
+Its authority data was backfilled post hoc in a labelled sensitivity run.
 
 Replay all five strategy configs from `configs/strategies/` on the same collected fixture.
 
