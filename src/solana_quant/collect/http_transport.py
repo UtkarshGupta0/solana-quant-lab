@@ -37,9 +37,11 @@ class HttpTransport:
         opener: Callable[..., Response] | None = None,
         *,
         user_agent: str = DEFAULT_USER_AGENT,
+        api_key: str | None = None,
     ) -> None:
         self._allowed_hosts = frozenset(host.lower() for host in allowed_hosts)
         self._user_agent = user_agent
+        self._api_key = api_key
         self._open = (
             opener if opener is not None else build_opener(ProxyHandler({}), _NoRedirect()).open
         )
@@ -71,14 +73,32 @@ class HttpTransport:
         elif body is not None or content_type is not None:
             raise ValueError("GET does not accept a body or Content-Type")
 
+        if self._api_key is not None and ("?" in url or "#" in url):
+            raise ValueError("Authenticated request URL must omit the query and fragment")
+
         try:
+            query = urlencode({"api-key": self._api_key}) if self._api_key is not None else ""
             try:
-                request = Request(url, data=body, method=method, headers=headers)
+                request = Request(f"{url}?{query}" if query else url, data=body, method=method, headers=headers)
                 response = self._open(request, timeout=timeout)
             except HTTPError as error:
                 with error:
-                    return error.code, error.read()
-            with response:
-                return response.status, response.read()
-        except HTTPException as error:
-            raise OSError(str(error)) from error
+                    status, response_body = error.code, error.read()
+            else:
+                with response:
+                    status, response_body = response.status, response.read()
+
+            if self._api_key is not None:
+                # An upstream error page can echo the authenticated request URL.
+                key_forms = (self._api_key, query.partition("=")[2], json.dumps(self._api_key)[1:-1])
+                if any(key.encode() in response_body for key in key_forms):
+                    raise OSError("Response contained the API credential")
+            return status, response_body
+        except Exception as error:
+            if self._api_key is None:
+                if isinstance(error, HTTPException):
+                    raise OSError(str(error)) from error
+                raise
+
+        # Raise outside the exception handler so the original error is unavailable to callers.
+        raise OSError("Authenticated HTTP request failed")

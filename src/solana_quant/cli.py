@@ -1,12 +1,13 @@
 """quant-lab command line entry point."""
 
 import argparse
+import os
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from solana_quant import __version__
-from solana_quant.collect import jupiter, solana_rpc
+from solana_quant.collect import helius_rpc, jupiter, solana_rpc
 from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
 from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
@@ -78,15 +79,16 @@ def main(argv: list[str] | None = None) -> int:
         "--max-slippage-pct", type=_decimal_arg, default=DEFAULT_SLIPPAGE,
         help="maximum slippage fraction (0.01 means 1%%)",
     )
-    collection = commands.add_parser("collect", help="poll market data or mint authorities")
+    collection = commands.add_parser("collect", help="poll market data, mint authorities, or largest token accounts")
     collection.add_argument(
-        "--source", choices=("dexscreener", jupiter.SOURCE, solana_rpc.SOURCE), default="dexscreener",
+        "--source", choices=("dexscreener", jupiter.SOURCE, solana_rpc.SOURCE, helius_rpc.SOURCE),
+        default="dexscreener",
     )
     collection.add_argument("--config", required=True, type=Path, help="collector TOML settings")
     collection.add_argument(
         "--tokens", required=True, type=Path,
         help=(
-            "one mint per line for Solana RPC, token or pair:ADDRESS for DexScreener, "
+            "one mint per line for Solana or Helius RPC, token or pair:ADDRESS for DexScreener, "
             "or INPUT_MINT OUTPUT_MINT AMOUNT for Jupiter"
         ),
     )
@@ -131,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             out = args.out
             decoder = None
+            transport_options = {}
+            endpoint = None
             if args.source == jupiter.SOURCE:
                 config = jupiter.JupiterConfig.load(args.config)
                 lookups = jupiter.read_jupiter_lookups(args.tokens)
@@ -146,12 +150,22 @@ def main(argv: list[str] | None = None) -> int:
                 config = solana_rpc.SolanaRpcConfig.load(args.config)
                 lookups = solana_rpc.read_solana_rpc_lookups(args.tokens)
                 decoder = solana_rpc.mint_authority_events
+            elif args.source == helius_rpc.SOURCE:
+                if not args.dry_run:
+                    api_key = os.environ.get(helius_rpc.API_KEY_ENV)
+                    if not api_key:
+                        raise ValueError(f"{helius_rpc.API_KEY_ENV} must be set for Helius RPC collection")
+                    transport_options["api_key"] = api_key
+                config = helius_rpc.HeliusRpcConfig.load(args.config)
+                lookups = helius_rpc.read_helius_rpc_lookups(args.tokens)
+                decoder = helius_rpc.largest_accounts_events
+                endpoint = helius_rpc.URL
             else:
                 config = CollectionConfig.load(args.config)
                 lookups = read_lookups(args.tokens)
             if args.dry_run:
                 for lookup in lookups:
-                    if isinstance(lookup, solana_rpc.SolanaRpcLookup):
+                    if isinstance(lookup, (solana_rpc.SolanaRpcLookup, helius_rpc.HeliusRpcLookup)):
                         print(f"{lookup.method} {lookup.url} {lookup.body.decode('utf-8')}")
                     else:
                         print(f"GET {lookup.url}")
@@ -160,8 +174,10 @@ def main(argv: list[str] | None = None) -> int:
 
                 collect(
                     config, lookups, out, source=args.source, decoder=decoder,
-                    transport=HttpTransport(config.allowed_hosts, user_agent=config.user_agent),
-                    clock=SystemClock(), duration=args.duration,
+                    transport=HttpTransport(
+                        config.allowed_hosts, user_agent=config.user_agent, **transport_options,
+                    ),
+                    clock=SystemClock(), duration=args.duration, endpoint=endpoint,
                 )
         except (ValueError, OSError, OverflowError, RuntimeError) as error:
             collection.error(str(error))
