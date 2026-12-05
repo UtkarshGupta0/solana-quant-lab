@@ -12,6 +12,9 @@ from solana_quant import __version__
 from solana_quant.cli import main
 from solana_quant.collect.dexscreener import Lookup, snapshot_events
 from solana_quant.data.events import Event
+from solana_quant.evaluation.replay_runner import WATCH_AND_EXECUTION_FIELDS
+from solana_quant.screening import load_config
+from solana_quant.screening.engine import DERIVED_INPUTS
 from solana_quant.simulator.ledger import Ledger
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,24 +71,24 @@ def test_replay_screening_and_determinism(tmp_path):
     records, summary = _read(first)
     fills, balances, positions = _ledger_rows(first)
     assert (fills, balances, positions) == _ledger_rows(second)
-    assert {row[1] for row in fills} == {row[0] for row in positions} == {"synthetic-profit"}
-    assert [row[2] for row in fills] == ["buy", "sell"]
+    assert {row[1] for row in fills} == {row[0] for row in positions} == {"synthetic-profit", "synthetic-stale"}
+    assert [row[2] for row in fills] == ["buy", "sell", "buy"]
     _check_trace(records, fills)
 
     screened = [record for record in records if record["type"] == "screening"]
     assert [record["mint"] for record in screened] == [
         "synthetic-profit", "synthetic-rejected", "synthetic-stale", "synthetic-stale",
     ]
-    assert [record["passed"] for record in screened] == [True, False, False, False]
+    assert [record["passed"] for record in screened] == [True, False, False, True]
     assert screened[1]["rule_version"] == hashlib.sha256(STRATEGY.read_bytes()).hexdigest()
     assert {
         "gate": "mint_authority_revoked", "outcome": "fail", "reason": "threshold_not_met",
     } in screened[1]["gates"]
-    assert [
-        gate for gate in screened[-1]["gates"] if gate["outcome"] != "pass"
-    ] == [{"gate": "freeze_authority_revoked", "outcome": "abstain", "reason": "max_age_exceeded"}]
+    assert {
+        "gate": "freeze_authority_revoked", "outcome": "pass", "reason": None,
+    } in screened[-1]["gates"]
     assert [record["reason"] for record in records if record["type"] == "exit_intent"] == ["take_profit_1"]
-    assert summary["trades"] == 2
+    assert summary["trades"] == 3
     assert Decimal(summary["realized_pnl"]) > 0
     assert summary["ending_cash"] == format(
         Decimal(balances[0][1]).quantize(Decimal("1E-8"), rounding=ROUND_HALF_EVEN), "f",
@@ -96,7 +99,7 @@ def test_replay_screening_and_determinism(tmp_path):
     assert all(-Decimal(value).as_tuple().exponent <= 8 for value in reported)
     assert Decimal(summary["open_positions"]["synthetic-profit"]["qty"]) > 0
     assert summary["rejected_per_gate"]["mint_authority_revoked"] == 2
-    assert summary["rejected_per_gate"]["freeze_authority_revoked"] == 1
+    assert summary["rejected_per_gate"]["freeze_authority_revoked"] == 0
 
     manifest = json.loads((first / "manifest.json").read_text())
     assert manifest["package_version"] == __version__
@@ -106,7 +109,15 @@ def test_replay_screening_and_determinism(tmp_path):
         ("exits_sha256", EXITS),
     ):
         assert manifest[key] == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert manifest["parameters"]["max_age_seconds"]["freeze_authority_revoked"] == 60
+    ages = manifest["parameters"]["max_age_seconds"]
+    assert {field for field, age in ages.items() if age is None} == {
+        "mint_authority_revoked", "freeze_authority_revoked",
+    }
+    assert {age for age in ages.values() if age is not None} == {60}
+    assert ages.keys() == WATCH_AND_EXECUTION_FIELDS | {
+        field for gate in load_config(STRATEGY).gates
+        for field in DERIVED_INPUTS.get(gate.field, (gate.field,))
+    }
 
     with closing(Ledger(first / "ledger.sqlite")) as ledger:
         assert ledger.reconcile() == []

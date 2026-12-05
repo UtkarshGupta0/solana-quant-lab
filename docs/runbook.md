@@ -189,7 +189,10 @@ quant-lab replay \
 ```
 
 Optional: `--starting-cash` (default 1000), `--latency-seconds` (0), `--max-pool-fraction` (0.01), `--fee-pct`
-(0.003), `--max-slippage-pct` (0.05), `--max-age-seconds` (60).
+(0.003), `--max-slippage-pct` (0.05), `--max-age-seconds` (60). The age setting applies to fields other than
+`mint_authority_revoked` and `freeze_authority_revoked`, which have no age
+limit by default. The replay manifest and decision evaluation report record
+per-field limits in `max_age_seconds`, with `null` for unlimited.
 
 Replay artifacts, written by `src/solana_quant/evaluation/replay_runner.py`. Replay fails if any of them already
 exists in `--out`, so use a new directory for each run.

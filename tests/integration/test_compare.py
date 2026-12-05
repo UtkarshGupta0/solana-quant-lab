@@ -35,6 +35,11 @@ def test_comparison_is_deterministic_and_includes_cash(tmp_path):
         assert (first / name).read_bytes() == (second / name).read_bytes()
     assert str(ROOT) not in (first / "comparison.json").read_text()
     assert [row["kind"] for row in rows] == ["strategy", "strategy", "cash_baseline"]
+    strategy_run = first / rows[0]["artifacts"]
+    ages = json.loads((strategy_run / "manifest.json").read_text())["parameters"]["max_age_seconds"]
+    assert ages["mint_authority_revoked"] is None
+    assert ages["freeze_authority_revoked"] is None
+    assert ages["liquidity_usd"] == 60
     baseline = rows[-1]
     assert baseline["ending_cash"] == "1000.00000000"
     assert baseline["realized_pnl"] == "0.00000000"

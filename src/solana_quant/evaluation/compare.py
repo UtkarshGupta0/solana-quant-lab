@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -29,6 +29,7 @@ def run_comparison(
     latencies: Sequence[float] = (DEFAULT_EXECUTION.latency.total_seconds(),),
     starting_cash: Decimal = DEFAULT_CASH,
     max_slippage_pct: Decimal = DEFAULT_SLIPPAGE,
+    max_age: Mapping[str, timedelta | None] | None = None,
 ) -> None:
     """Run each variant at every fee/latency combination, with cash at each setting."""
     variants = []
@@ -70,7 +71,7 @@ def run_comparison(
         variant = {"kind": kind, "strategy": strategy, "removed_gate": gate}
         run_replay(
             fixture, config, exits, run_dir, starting_cash=starting_cash, execution=execution,
-            max_slippage_pct=max_slippage_pct, comparison_variant=variant,
+            max_slippage_pct=max_slippage_pct, max_age=max_age, comparison_variant=variant,
         )
         summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
         row = {

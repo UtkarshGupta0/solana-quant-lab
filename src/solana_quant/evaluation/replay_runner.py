@@ -8,7 +8,7 @@ the watcher on eligible events and route exit intents through simulate.
 Failed exits leave the position and prior watcher state available for retry.
 
 Defaults are 1,000 cash units, zero latency, 0.3% fees, a 1% pool cap,
-5% slippage, and 60 seconds of freshness for each consumed market field.
+5% slippage, and 60 seconds of freshness for fields other than the irreversible authorities.
 Orders with positive latency settle in fill-time order before decisions at
 that time. Pending buys reserve cash and an open-position slot. Pending
 exits keep their positions held and suppress further exit intents. Replay
@@ -33,7 +33,7 @@ from solana_quant.decision.types import _ReplayEntryContext
 from solana_quant.evaluation.metrics import metrics
 from solana_quant.evaluation.reconcile import DECISION_LOG_SCHEMA_VERSION
 from solana_quant.evaluation.reporting import report_decimal
-from solana_quant.features import FieldValue, MarketState, MarketStateConfig
+from solana_quant.features import FieldValue, MarketState, MarketStateConfig, default_max_ages
 from solana_quant.screening.engine import DERIVED_INPUTS
 from solana_quant.simulator.execution import (
     ExecutionParams,
@@ -132,7 +132,7 @@ def run_replay(
     execution: ExecutionParams = DEFAULT_EXECUTION,
     max_slippage_pct: Decimal = DEFAULT_SLIPPAGE,
     max_age_seconds: int = DEFAULT_MAX_AGE_SECONDS,
-    max_age: Mapping[str, timedelta] | None = None,
+    max_age: Mapping[str, timedelta | None] | None = None,
     comparison_variant: dict | None = None,
 ) -> None:
     """Write a replay into a fresh set of output files.
@@ -162,11 +162,12 @@ def run_replay(
     fields = WATCH_AND_EXECUTION_FIELDS | {
         field for gate in gates_config for field in DERIVED_INPUTS.get(gate.field, (gate.field,))
     }
-    ages = dict.fromkeys(fields, timedelta(seconds=max_age_seconds))
+    ages = default_max_ages(fields, max_age_seconds)
     if max_age is not None:
         ages.update(max_age)
     events = list(replay(load_fixture(fixture)))
-    market = MarketState(events, MarketStateConfig(ages))
+    market_config = MarketStateConfig(ages)
+    market = MarketState(events, market_config)
     manifest = {
         "decision_log_schema_version": DECISION_LOG_SCHEMA_VERSION,
         "fixture_sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
@@ -180,7 +181,7 @@ def run_replay(
             "max_pool_fraction": str(execution.max_pool_fraction),
             "fee_pct": str(execution.fee_pct),
             "max_slippage_pct": str(max_slippage_pct),
-            "max_age_seconds": {field: age.total_seconds() for field, age in ages.items()},
+            "max_age_seconds": market_config.max_age_seconds,
         },
     }
 
