@@ -2,7 +2,7 @@
 
 Exact commands for the `quant-lab` CLI (`src/solana_quant/cli.py`). Run every command from the repository root
 with the project installed (see Setup in [README.md](../README.md)). `quant-lab <command> --help` lists all
-options. Only `collect` (without `--dry-run`) uses the network; `prepare-data`, `replay`, `compare` and `evaluate-decisions` are offline.
+options. Network access applies to live collection and explicitly enabled Jev evaluation.
 
 ## 1. Collect
 
@@ -267,7 +267,7 @@ quant-lab evaluate-decisions \
 ```
 
 The strategies directory must include `bramo-v1-nowallets.toml`. The command
-requires a new output directory and runs without network access or API keys.
+requires a new output directory. By default it runs offline without API keys.
 It writes four reproducible files.
 
 - `requests.jsonl` holds every thinned request and its hash.
@@ -277,3 +277,30 @@ It writes four reproducible files.
   backend metrics, and paired policy-value comparisons.
 
 See [methodology.md](methodology.md) for the split, labeling, and bootstrap rules.
+
+### Evaluate with Jev
+
+Live Jev evaluation requires the owner's approval and their key in the
+`TYPESAFE_API_KEY` environment variable. Each HTTP attempt, including retries,
+counts against the live budget. The output directory includes `jev-attempts.jsonl`.
+
+```sh
+quant-lab evaluate-decisions \
+  --fixture data/fixtures/events.jsonl \
+  --strategies configs/strategies \
+  --exits configs/strategies/bramo-v1-exits.toml \
+  --enable-jev --jev-max-calls 100 \
+  --out runs/decision-evaluation-jev
+```
+
+To score saved decisions offline, use the same fixture and configuration
+with the archive and a new output directory.
+
+```sh
+quant-lab evaluate-decisions \
+  --fixture data/fixtures/events.jsonl \
+  --strategies configs/strategies \
+  --exits configs/strategies/bramo-v1-exits.toml \
+  --jev-archive runs/decision-evaluation-jev/jev-attempts.jsonl \
+  --out runs/decision-evaluation-jev-offline
+```

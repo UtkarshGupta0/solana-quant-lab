@@ -35,10 +35,16 @@ class RulesBackend:
             return Verdict(True, self._config.rule_version, ())
         return screen(market, mint, t, self._config)
 
-    def decide(self, request: DecisionRequest) -> Decision:
+    def verdict(self, request: DecisionRequest) -> Verdict:
         features = cast(Mapping[str, Mapping], request.state.get("features", {}))
         market = _RequestMarket(features)
-        passed = self.evaluate(market, request.mint, request.as_of).passed
+        return self.evaluate(market, request.mint, request.as_of)
+
+    def decide(self, request: DecisionRequest) -> Decision:
+        return self.decision_from_verdict(self.verdict(request))
+
+    def decision_from_verdict(self, verdict: Verdict) -> Decision:
+        passed = verdict.passed
         return Decision(
             "enter" if passed else "skip", {"enter": float(passed), "skip": float(not passed)},
             "rules", self._config.rule_version, "ok", 1, 0.0, 0, 0.0, None,
