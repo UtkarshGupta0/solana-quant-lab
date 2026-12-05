@@ -63,3 +63,6 @@ every simulated fill pays the configured `fee_pct` and price impact, but
 `fee_pct` may be set to 0. Rules 2-4 are not enforced by code. They are
 followed by procedure, and anyone writing up a result is responsible for
 following them.
+
+Model backends can only choose among options derived from trusted point-in-time state.
+Exits stay deterministic and are evaluated by the watcher.
