@@ -137,6 +137,27 @@ no event. The receipt's `skipped` count tracks those transactions without an eve
 
 A feed-level `collection_error` uses the feed address as `mint` and null for `pool`.
 
+## Holder LP supply and Pump creation-slot bundles
+
+A `helius_holders` snapshot includes `lp` when exactly one account is excluded as a PumpSwap
+pool and its data contains the LP fields. The object contains `pool` (pool address), `lp_mint`
+(LP mint address), `lp_supply` (pool-account supply), and `lp_mint_supply` (finalized SPL mint
+supply). The two supply fields are raw-unit digit strings. Otherwise `lp` is null.
+
+The `pump_bundle` source emits `bundle` events for mint lookups. The envelope uses creation block
+time as `event_time` and the final response time as `known_time`. If creation is unknown,
+`event_time` is the final response time.
+
+| Field | JSON type | Meaning |
+| --- | --- | --- |
+| `creation_signature` | string or null | Oldest matching successful Pump create signature in the scanned history |
+| `slot` | integer or null | Creation transaction slot |
+| `wallets` | array of strings | Sorted owners with an increase in mint balance in at least one successful creation-slot transaction, excluding the curve and verified PumpSwap pools |
+| `complete` | boolean | True when creation was found and its slot was processed within the signature cap |
+| `pages_read` | integer | Number of finalized signature pages read |
+
+Incomplete bundle events carry an empty wallet list.
+
 ## `collection_error` (any source)
 
 | field | JSON type | meaning | produced by (file) |
@@ -147,7 +168,7 @@ A feed-level `collection_error` uses the feed address as `mint` and null for `po
 
 ## prepare-data `snapshot`
 
-Produced by `src/solana_quant/data/prepare.py` from DexScreener `pair_snapshot`, Solana RPC `mint_authority`, and Helius `holder_snapshot` payloads.
+Produced by `src/solana_quant/data/prepare.py` from DexScreener `pair_snapshot`, Solana RPC `mint_authority`, Helius `holder_snapshot`, and Pump `bundle` observations.
 
 | field | JSON type | meaning | input path | produced by (file) |
 | --- | --- | --- | --- | --- |
@@ -165,3 +186,10 @@ Produced by `src/solana_quant/data/prepare.py` from DexScreener `pair_snapshot`,
 | `freeze_authority_revoked` | boolean | Copied from the solana_rpc payload | `freeze_authority_revoked <- freeze_authority_revoked` | `src/solana_quant/data/prepare.py` |
 | `top10_pct` | number or null | Share of total supply held by the largest eligible accounts | `holder_snapshot` formula above | `src/solana_quant/data/prepare.py` |
 | `creator_pct` | number or null | Share of total supply held by the coin creator | `holder_snapshot` formula above | `src/solana_quant/data/prepare.py` |
+| `lp_locked_or_burned_pct` | number, optional | Conservative burn share | `clamp(100 * (lp_supply - lp_mint_supply) / lp_supply, 0, 100)` for positive pool LP supply | `src/solana_quant/data/prepare.py` |
+| `insider_bundle_pct` | number, optional | Upper bound on creation-slot wallet holdings at the holder snapshot | `100 * upper / supply` using a complete bundle known by the holder snapshot and positive supply | `src/solana_quant/data/prepare.py` |
+
+For `insider_bundle_pct`, `upper` starts with the sum of non-excluded listed balances held by
+bundle wallets. For an incomplete holder list, add the smallest listed balance once per bundle
+wallet with no listed account. The upper bound assumes at most one unlisted token account per
+wallet. LP held in a locker receives zero credit in the LP burn share.

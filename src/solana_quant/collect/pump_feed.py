@@ -85,23 +85,28 @@ def _signature_rows(body: bytes) -> list[tuple[str, object]]:
     return rows
 
 
-def _instruction_names(logs: list[str]) -> list[str | None]:
+def _instruction_names(logs: list[str], *, include_inner: bool = False) -> list[str | None]:
     prefix = "Program log: Instruction: "
-    stack: list[str] = []
+    stack: list[tuple[str, int | None]] = []
     names: list[str | None] = []
     for line in logs:
-        if line.startswith(prefix):
-            if names and stack == [PUMP_PROGRAM] and names[-1] is None:
-                names[-1] = line.removeprefix(prefix)
+        if line.startswith(prefix) and stack:
+            _, index = stack[-1]
+            if index is not None and names[index] is None:
+                names[index] = line.removeprefix(prefix)
         elif line.startswith("Program "):
             program, _, action = line.removeprefix("Program ").partition(" ")
-            if action == "invoke [1]":
-                stack = [program]
-                if program == PUMP_PROGRAM:
+            if action.startswith("invoke ["):
+                if action == "invoke [1]":
+                    stack.clear()
+                elif not stack:
+                    continue
+                index = None
+                if program == PUMP_PROGRAM and (include_inner or not stack):
+                    index = len(names)
                     names.append(None)
-            elif stack and action.startswith("invoke ["):
-                stack.append(program)
-            elif stack and stack[-1] == program and (action == "success" or action.startswith("failed:")):
+                stack.append((program, index))
+            elif stack and stack[-1][0] == program and (action == "success" or action.startswith("failed:")):
                 stack.pop()
     return names
 

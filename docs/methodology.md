@@ -30,6 +30,28 @@ The SOL/USD rate comes from the pair's own `priceUsd / priceNative`, which can b
 quiet pair: in the 2026-12-05 pilot three curve pairs implied 54-57 USD while PumpSwap pairs
 implied 61.6 USD, so curve liquidity may read roughly 7-12% low (again stricter, not looser).
 
+## LP burn and creation-slot ownership
+
+For a verified PumpSwap pool, `lp_locked_or_burned_pct` is
+`100 * (lp_supply - lp_mint_supply) / lp_supply`, clamped to [0, 100].
+Both values are raw units. The pool account supplies `lp_supply` and a finalized mint read
+supplies `lp_mint_supply`. The estimate credits only burns, so it conservatively assigns
+zero credit to LP held in lockers. The field is absent when LP data is missing or pool LP
+supply is zero.
+
+A bundle wallet gained a net balance of the mint in at least one successful transaction in the
+creation slot, after excluding the bonding curve and verified PumpSwap pools. This identifies
+same-slot activity and does not establish common control. At a holder snapshot, use the latest
+complete bundle observation for that mint whose `known_time` is at or before the snapshot's
+`known_time`. Sum the listed non-excluded balances of those wallets to get `known`. For a
+complete holder list, `upper = known`. Otherwise, `upper = known + missing * smallest`, where
+`missing` counts bundle wallets with no listed account and `smallest` is the smallest listed
+account balance. `insider_bundle_pct = 100 * upper / supply`. The estimate is a conservative
+upper bound under the assumption of at most one token account per wallet outside the listed
+accounts. The field is absent without a complete bundle observation or with zero mint supply.
+
+Both calculations preserve raw balances through Decimal division before converting to JSON numbers.
+
 ## Cost model
 
 Orders are simulated against a constant-product pool built from the

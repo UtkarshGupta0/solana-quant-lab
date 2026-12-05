@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from solana_quant import __version__
-from solana_quant.collect import helius_holders, helius_rpc, jupiter, pump_feed, solana_rpc
+from solana_quant.collect import helius_holders, helius_rpc, jupiter, pump_bundle, pump_feed, solana_rpc
 from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
 from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     collection.add_argument(
         "--source", choices=(
             "dexscreener", jupiter.SOURCE, solana_rpc.SOURCE, helius_rpc.SOURCE,
-            helius_holders.SOURCE, pump_feed.SOURCE,
+            helius_holders.SOURCE, pump_feed.SOURCE, pump_bundle.SOURCE,
         ),
         default="dexscreener",
     )
@@ -160,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
                 config = solana_rpc.SolanaRpcConfig.load(args.config)
                 lookups = solana_rpc.read_solana_rpc_lookups(args.tokens)
                 decoder = solana_rpc.mint_authority_events
-            elif args.source in (helius_rpc.SOURCE, helius_holders.SOURCE, pump_feed.SOURCE):
+            elif args.source in (helius_rpc.SOURCE, helius_holders.SOURCE, pump_feed.SOURCE, pump_bundle.SOURCE):
                 if not args.dry_run:
                     api_key = os.environ.get(helius_rpc.API_KEY_ENV)
                     if not api_key:
@@ -173,6 +173,11 @@ def main(argv: list[str] | None = None) -> int:
                         feed = pump_feed.PumpFeed(config, out)
                         sequence = feed.poll
                         skipped_count = feed.skipped_count
+                elif args.source == pump_bundle.SOURCE:
+                    config = pump_bundle.PumpBundleConfig.load(args.config)
+                    bundle = pump_bundle.PumpBundle(config, out)
+                    lookups = bundle.lookups(args.tokens)
+                    sequence = bundle.poll
                 else:
                     config = helius_rpc.HeliusRpcConfig.load(args.config)
                     lookups = helius_rpc.read_helius_rpc_lookups(args.tokens)
@@ -199,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
                         config.allowed_hosts, user_agent=config.user_agent, **transport_options,
                     ),
                     clock=SystemClock(), duration=args.duration, endpoint=endpoint, skipped_count=skipped_count,
+                    once=args.source == pump_bundle.SOURCE,
                 )
         except (ValueError, OSError, OverflowError, RuntimeError) as error:
             collection.error(str(error))

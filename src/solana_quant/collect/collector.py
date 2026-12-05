@@ -132,6 +132,7 @@ def collect[LookupT: MarketLookup](
     endpoint: str | None = None,
     decoder: Callable[[LookupT, bytes, datetime], list[Event]] | None = None,
     sequence: Callable[[LookupT], Generator[SequenceRequest, tuple[bytes, datetime], list[Event]]] | None = None,
+    once: bool = False,
     skipped_count: Callable[[], int] | None = None,
 ) -> dict:
     """Poll lookups. After the initial POST, sequences can yield events with the next POST body."""
@@ -166,7 +167,7 @@ def collect[LookupT: MarketLookup](
                 events.write(observation.to_canonical_json() + "\n")
             counts["snapshots"] += len(observations)
 
-        for lookup in cycle(lookups):
+        for lookup in (lookups if once else cycle(lookups)):
             url = lookup.url
             method = getattr(lookup, "method", "GET")
             steps = sequence(lookup) if sequence is not None else None
@@ -285,7 +286,12 @@ def collect[LookupT: MarketLookup](
     if consecutive_forbidden == 3:
         reason = "forbidden"
     elif lookups:
-        reason = "max_requests" if counts["requests"] >= config.max_requests else "max_duration_s"
+        if counts["requests"] >= config.max_requests:
+            reason = "max_requests"
+        elif clock.monotonic() >= deadline:
+            reason = "max_duration_s"
+        else:
+            reason = "lookups_exhausted"
     receipt = {
         "run_id": run_id, "schema_version": SCHEMA_VERSION, "started_time": started.isoformat(),
         "finished_time": clock.now().isoformat(), "stop_reason": reason, **counts,

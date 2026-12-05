@@ -35,6 +35,15 @@ Source: official repository pump-fun/pump-public-docs at commit e244b35ba70864c0
   `quote_mint` is `Pubkey::default()` for SOL-paired coins, and USDC or another mint otherwise. Reserves are raw
   units of the quote asset (lamports for SOL).
 
+## PumpSwap LP supply
+
+The PumpSwap IDL layout places `lp_mint` at bytes `[107:139]` and `lp_supply` at
+`[203:211]` as a little-endian u64, with zero-based offsets including the discriminator.
+The pool field tracks LP issued through pool operations. The finalized SPL LP mint supply,
+returned as the raw `getTokenSupply` amount, reflects outstanding LP. External burns reduce
+that mint supply without reducing the pool's tracked LP supply. LP held in a locker remains
+outstanding. The collector requires at least 211 pool-account bytes before reading these fields.
+
 ## Launch and migration discovery
 
 The feed addresses were provided in the collector specification. They were selected by their pump

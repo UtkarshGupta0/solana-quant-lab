@@ -10,7 +10,7 @@ options. Only `collect` (without `--dry-run`) uses the network; `prepare-data`, 
 
 | Option | Meaning |
 |---|---|
-| `--source` | `dexscreener` (default), `jupiter`, `solana_rpc`, `helius_rpc`, `helius_holders` or `pump_feed` |
+| `--source` | `dexscreener` (default), `jupiter`, `solana_rpc`, `helius_rpc`, `helius_holders`, `pump_feed` or `pump_bundle` |
 | `--config` | collector TOML in `configs/data/` (allowed hosts, request ceilings, poll interval) |
 | `--tokens` | lookup list required for sources other than `pump_feed`. Use one entry per line. Comments start with `#`, and blank lines and duplicates are ignored |
 | `--out` | output directory, created if missing; files are appended to, never replaced |
@@ -59,9 +59,10 @@ quant-lab collect --source helius_holders --config configs/data/helius-holders.t
   --tokens runs/mints.txt --out runs/collect-helius-holders --duration 120
 ```
 
-A successful poll costs four or five requests per mint. It fetches the largest accounts, the parsed token accounts,
+A successful poll costs four to six requests per mint. It fetches the largest accounts, the parsed token accounts,
 the unique owner accounts, then the mint supply. A resolved creator adds one request for that creator's
-token accounts for the mint. Each request and retry counts toward the configured
+token accounts for the mint. Exactly one verified PumpSwap pool with a readable LP layout adds
+one `getTokenSupply` request. Each request costs one Helius RPC credit and retries count toward the configured
 limits. A dry run prints the initial keyless request for each mint. Later requests depend on live responses.
 
 ### Pump launch and migration feeds
@@ -76,6 +77,35 @@ quant-lab collect --source pump_feed --config configs/data/pump-feed.toml \
 Each feed poll costs 1 + selected transactions credits: one signature-page request and one request
 per selected transaction. The default cap is 30 transactions per feed poll. Retries count toward
 the configured request limit. A dry run prints the two initial keyless signature requests.
+
+### Pump creation-slot bundles
+
+Export `SOLANA_RPC_API_KEY` and use one mint per line.
+
+```sh
+quant-lab collect --source pump_bundle --config configs/data/pump-bundle.toml \
+  --tokens runs/mints.txt --out runs/collect-pump-bundle --duration 300
+```
+
+The collector attempts each unrecorded mint once per run. Each finalized signature page, transaction
+read, and batch of up to 100 candidate owner accounts costs one RPC credit. The total is the number
+of pages plus the successful signatures inspected for creation, plus the remaining successful
+creation-slot signatures, plus owner batches and retries. Older high-activity mints can exhaust
+the request or time budget during creation search. If the last allowed signature page is full,
+the collector records an incomplete bundle after pagination, with no transaction reads.
+An interrupted lookup records a collection
+error and is eligible on a future run. A recorded bundle, including an incomplete bundle, is
+skipped on subsequent runs to the same output directory.
+
+Pass both event files to derive the bundle share.
+
+```sh
+quant-lab prepare-data --events runs/collect-helius-holders/events.jsonl \
+  --events runs/collect-pump-bundle/events.jsonl --out runs/prepared-holders.jsonl
+```
+
+Historical collection gives the bundle its actual receive time, so only snapshots observed at or
+after that time can use it.
 
 ### Jupiter quotes (internal only)
 
