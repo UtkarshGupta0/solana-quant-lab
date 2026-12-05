@@ -7,7 +7,7 @@ import math
 import time
 import tomllib
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import cycle
@@ -128,7 +128,9 @@ def collect[LookupT: MarketLookup](
     source: str = SOURCE,
     endpoint: str | None = None,
     decoder: Callable[[LookupT, bytes, datetime], list[Event]] | None = None,
+    sequence: Callable[[LookupT], Generator[bytes, tuple[bytes, datetime], list[Event]]] | None = None,
 ) -> dict:
+    """Poll lookups. A sequence yields POST bodies and returns events after its last response."""
     if duration is not None:
         _validate_duration(duration)
     limit = min(config.max_duration_s, duration) if duration is not None else config.max_duration_s
@@ -147,10 +149,22 @@ def collect[LookupT: MarketLookup](
         (out / "raw.jsonl").open("a", encoding="utf-8", buffering=1) as raw,
         (out / "events.jsonl").open("a", encoding="utf-8", buffering=1) as events,
     ):
+        def write_error(lookup: MarketLookup, received: datetime, failure: str) -> None:
+            events.write(Event(
+                source=source, kind="collection_error", mint=lookup.mint, pool=lookup.pool,
+                event_time=received, known_time=received, schema_version=SCHEMA_VERSION,
+                payload={"id": f"{run_id}:{counts['requests']}", "url": lookup.url, "error": failure},
+            ).to_canonical_json() + "\n")
+            counts["errors"] += 1
+
         for lookup in cycle(lookups):
             url = lookup.url
             method = getattr(lookup, "method", "GET")
-            request_body = getattr(lookup, "body", None)
+            steps = sequence(lookup) if sequence is not None else None
+            request_body = next(steps) if steps is not None else getattr(lookup, "body", None)
+            later_step = False
+            pending_error = None
+
             # POST lookups can share an endpoint while polling different mints.
             poll_key = (method, url, lookup.mint if method == "POST" else None)
             retry = 0
@@ -165,14 +179,15 @@ def collect[LookupT: MarketLookup](
                     ready_at = max(ready_at, recent[-1] + request_spacing)
                 if len(recent) >= config.max_requests_per_minute:
                     ready_at = max(ready_at, recent[0] + 60)
-                if poll_key in last_requested:
+                if not later_step and poll_key in last_requested:
                     ready_at = max(ready_at, last_requested[poll_key] + config.min_poll_interval_s)
                 if now < ready_at:
                     clock.sleep(min(ready_at, deadline) - now)
                     continue
 
                 recent.append(now)
-                last_requested[poll_key] = now
+                if not later_step:
+                    last_requested[poll_key] = now
                 counts["requests"] += 1
                 counts["retries"] += int(retry > 0)
                 retryable = False
@@ -187,7 +202,13 @@ def collect[LookupT: MarketLookup](
                 except OSError as error:
                     consecutive_forbidden = 0
                     received = clock.now()
-                    failure = str(error)
+                    failure = str(error) if steps is None else "Authenticated HTTP request failed"
+                    if steps is not None:
+                        _append_json(raw, {
+                            "run_id": run_id, "url": url, "status": None,
+                            "received_time": received.isoformat(), "schema_version": SCHEMA_VERSION,
+                            "sha256": None, "body_base64": None,
+                        })
                 else:
                     consecutive_forbidden = consecutive_forbidden + 1 if status == 403 else 0
                     received = clock.now()
@@ -200,7 +221,18 @@ def collect[LookupT: MarketLookup](
                     })
                     if 200 <= status < 300:
                         try:
-                            if decoder is not None:
+                            if steps is not None:
+                                try:
+                                    request_body = steps.send((body, received))
+                                except StopIteration as done:
+                                    observations = done.value
+                                else:
+                                    later_step = True
+                                    retry = 0
+                                    ready_at = clock.monotonic()
+                                    pending_error = (received, "request or duration limit interrupted lookup")
+                                    continue
+                            elif decoder is not None:
                                 observations = decoder(lookup, body, received)
                             elif isinstance(lookup, Lookup):
                                 observations = snapshot_events(lookup, body, received)
@@ -212,21 +244,25 @@ def collect[LookupT: MarketLookup](
                             for observation in observations:
                                 events.write(observation.to_canonical_json() + "\n")
                             counts["snapshots"] += len(observations)
+                            pending_error = None
                             break
                     else:
                         failure = f"HTTP {status}"
                         retryable = status == 429 or 500 <= status < 600
 
-                events.write(Event(
-                    source=source, kind="collection_error", mint=lookup.mint, pool=lookup.pool,
-                    event_time=received, known_time=received, schema_version=SCHEMA_VERSION,
-                    payload={"id": f"{run_id}:{counts['requests']}", "url": url, "error": failure},
-                ).to_canonical_json() + "\n")
-                counts["errors"] += 1
+                if steps is None:
+                    write_error(lookup, received, failure)
+                else:
+                    pending_error = (received, failure)
                 if not retryable or retry == 2:
                     break
                 ready_at = clock.monotonic() + 2**retry
                 retry += 1
+
+            if steps is not None:
+                steps.close()
+                if pending_error is not None:
+                    write_error(lookup, *pending_error)
 
             if (
                 consecutive_forbidden == 3

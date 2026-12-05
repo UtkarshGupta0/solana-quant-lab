@@ -262,3 +262,41 @@ def test_helius_largest_accounts_are_counted_as_skipped(tmp_path, capsys):
     }
     event, = load_fixture(out)
     assert event.payload == {"price_usd": 1}
+
+
+@pytest.mark.parametrize(("supply", "complete"), [("0", True), ("100", False)])
+def test_holder_abstention_clears_earlier_estimate(tmp_path, supply, complete):
+    def holder(supply, complete, time):
+        return _event(
+            {"supply": supply, "complete_list": complete, "accounts": [
+                {"amount": "25", "exclusion": None},
+                {"amount": "75", "exclusion": "pump_bonding_curve"},
+            ]},
+            source="helius_holders", kind="holder_snapshot", pool=None,
+            event_time=time, known_time=time,
+        )
+
+    source = _write(tmp_path / "holders.jsonl", holder("100", True, TIME), holder(supply, complete, LATER))
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    events = load_fixture(out)
+    state = MarketState(events, MarketStateConfig(max_age={}))
+    assert state.as_of("synthetic", datetime.fromisoformat(TIME))["top10_pct"].value == 25
+    assert state.as_of("synthetic", datetime.fromisoformat(LATER))["top10_pct"].value is None
+
+
+def test_holder_percentage_uses_only_ten_largest_eligible_accounts(tmp_path):
+    unit = 10**17
+    event = _event(
+        {"supply": str(180 * unit), "complete_list": False, "accounts": [
+            {"amount": str(n * unit), "exclusion": None} for n in range(1, 15)
+        ] + [
+            {"amount": str(25 * unit), "exclusion": "pumpswap_pool"} for _ in range(6)
+        ]},
+        source="helius_holders", kind="holder_snapshot", pool=None,
+    )
+    source = _write(tmp_path / "holders.jsonl", event)
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    snapshot, = load_fixture(out)
+    assert snapshot.payload == {"top10_pct": 52.77777777777778}
