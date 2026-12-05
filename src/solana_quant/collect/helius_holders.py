@@ -3,10 +3,11 @@
 import base64
 import json
 import re
+import struct
 from collections.abc import Generator
 from datetime import datetime
 
-from solana_quant.collect import reject_json_constant
+from solana_quant.collect import WRAPPED_SOL_MINT, reject_json_constant
 from solana_quant.collect.dexscreener import SCHEMA_VERSION
 from solana_quant.collect.helius_rpc import HeliusRpcLookup, largest_accounts_events
 from solana_quant.data.events import Event
@@ -109,6 +110,22 @@ def _exclusion(program: str | None, data: bytes, mint: str, address: str) -> str
     return None
 
 
+def _curve_fields(address: str, data: bytes) -> dict | None:
+    if len(data) < 49:
+        return None
+    virtual_token, virtual_quote, real_token, real_quote = struct.unpack_from("<4Q", data, 8)
+    quote_key = data[83:115]
+    return {
+        "address": address,
+        "virtual_token_reserves": str(virtual_token),
+        "virtual_quote_reserves": str(virtual_quote),
+        "real_token_reserves": str(real_token),
+        "real_quote_reserves": str(real_quote),
+        "complete": bool(data[48]),
+        "quote_mint": _base58(quote_key) if len(quote_key) == 32 and any(quote_key) else WRAPPED_SOL_MINT,
+    }
+
+
 def holder_snapshot(
     lookup: HeliusRpcLookup,
 ) -> Generator[bytes, tuple[bytes, datetime], list[Event]]:
@@ -142,10 +159,13 @@ def holder_snapshot(
 
     accounts = []
     creators = set()
+    curve_owners = []
     for entry, owner in zip(entries, owners, strict=True):
         address = entry["address"]
         program, data = owner_accounts[owner]
         exclusion = _exclusion(program, data, lookup.mint, address)
+        if exclusion == "pump_bonding_curve":
+            curve_owners.append(owner)
         if exclusion is not None:
             offset = _CREATOR_OFFSETS[exclusion]
             if len(data) >= offset + 32:
@@ -154,6 +174,11 @@ def holder_snapshot(
             "address": address, "owner": owner, "owner_program": program, "amount": entry["amount"],
             "exclusion": exclusion,
         })
+
+    curve = None
+    if len(curve_owners) == 1:
+        owner, = curve_owners
+        curve = _curve_fields(owner, owner_accounts[owner][1])
 
     creator = creator_amount = None
     if len(creators) == 1 and bytes(32) not in creators:
@@ -166,6 +191,6 @@ def holder_snapshot(
         event_time=received, known_time=received, schema_version=SCHEMA_VERSION,
         payload={
             "supply": supply, "decimals": decimals, "complete_list": len(accounts) < 20, "accounts": accounts,
-            "creator": creator, "creator_amount": creator_amount,
+            "creator": creator, "creator_amount": creator_amount, "curve": curve,
         },
     )]

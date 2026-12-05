@@ -3,6 +3,8 @@
     "pairAddress": "SyntheticPair",
     "baseToken": {"address": "SyntheticMint"},
     "priceUsd": "0.002",
+    "priceNative": "0.00002",
+    "quoteToken": {"address": "SyntheticQuote", "symbol": "IGNORED"},
     "liquidity": {"usd": 42.5, "base": 19, "quote": 2, "ignored": 100},
     "volume": {"m5": 0, "futureWindow": 12, "h1": null},
     "priceChange": {"h1": -12, "m5": null},
