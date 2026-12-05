@@ -110,6 +110,13 @@ A launch reports the mint and bonding curve in the event's `mint` and `pool` fie
 reports the mint and destination pool. `event_time` is the transaction's UTC block time, and
 `known_time` is when the transaction response arrived.
 
+The collector pairs top-level pump invocations in `meta.logMessages` with top-level pump
+instructions in transaction message order. The first instruction-name log emitted while the
+top-level pump invocation is the only active stack frame supplies its name. Logs emitted by
+inner invocations are ignored. The collector skips the transaction if the invocation and
+instruction counts differ or if zero or multiple paired names match the feed. When exactly
+one name matches, the collector uses the accounts from its paired instruction.
+
 | field | JSON type | meaning |
 | --- | --- | --- |
 | `signature` | string | Finalized transaction signature |
