@@ -27,3 +27,10 @@ Source: official repository pump-fun/pump-public-docs at commit e244b35ba70864c0
   `Cm19SGBFQQ21A1N8ZHH7YQTPNBNCKv3Ed4easotYZ6hv`. The mint's oldest transaction (found by paging
   `getSignaturesForAddress`) invokes the pump program and is paid and signed by that same address together with the
   mint keypair. Three other pilot mints had more than 6000 signatures, so their creation transactions were not reached.
+- `docs/PUMP_PROGRAM_README.md` (same commit) defines `BondingCurve.creator` as "the address the coin's creator fees
+  accrue to", and notes that `create` may be submitted by a different `user` than the `creator`. `creator_pct`
+  therefore measures the creator-fee address's holdings, which normally but not necessarily is the original creator.
+- Trailing `BondingCurve` fields missing from older (shorter) accounts read as `0` / `false` / `Pubkey::default()`.
+  After `creator` (bytes 49..81) come `is_mayhem_mode` (81), `is_cashback_coin` (82) and `quote_mint` (83..115);
+  `quote_mint` is `Pubkey::default()` for SOL-paired coins, and USDC or another mint otherwise. Reserves are raw
+  units of the quote asset (lamports for SOL).
