@@ -1,0 +1,22 @@
+# pump.fun programs: verified facts (2026-12-05)
+
+Source: official repository pump-fun/pump-public-docs at commit e244b35ba70864c029411e81ed1bbd4dee4d2926, files
+`idl/pump.json`, `idl/pump_amm.json`, `docs/PUMP_PROGRAM_README.md`. Live checks: 3 read-only Helius calls on
+2026-12-05 for one pilot mint (`4qWMuGL8ue6wThd9txVVm3yZjq5vJhGFWE4aaVjjpump`).
+
+- Program IDs (IDL `address`): pump (bonding curve) `6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P`; PumpSwap AMM
+  `pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA`.
+- Each coin has a bonding curve account, PDA of `["bonding-curve", mint]` under the pump program (README). It holds
+  the coin in an associated token account whose owner is the bonding curve account.
+- Account discriminators (first 8 bytes): `BondingCurve` `[23, 183, 248, 55, 96, 216, 172, 96]`; PumpSwap `Pool`
+  `[241, 154, 109, 4, 17, 177, 109, 188]`.
+- `BondingCurve` fields in order: `virtual_token_reserves` u64, `virtual_quote_reserves` u64,
+  `real_token_reserves` u64, `real_quote_reserves` u64, `token_total_supply` u64, `complete` bool, `creator` pubkey,
+  then later fields. The README says fields were appended by upgrades, so older accounts are shorter.
+- PumpSwap `Pool` fields in order: `pool_bump` u8, `index` u16, `creator` pubkey, `base_mint` pubkey, `quote_mint`
+  pubkey, `lp_mint` pubkey, `pool_base_token_account` pubkey, `pool_quote_token_account` pubkey, `lp_supply` u64,
+  `coin_creator` pubkey, then later fields.
+- Live chain for the pilot mint: the largest token account (958309117425880 raw units, 6 decimals) is a Token-2022
+  account for the mint; its owner `6f4bPVZ2sFXio4kox99y23oxhbLYhuJbxpkqFBu7LKxc` is a 207-byte account owned by the
+  pump program, i.e. the bonding curve.
+- Not verified here: Raydium or other AMM pools, lockers, and whether `creator` can change after creation.
