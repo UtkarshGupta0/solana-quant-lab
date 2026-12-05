@@ -7,6 +7,8 @@ import pytest
 
 from solana_quant.cli import main
 from solana_quant.data import Event
+from solana_quant.decision.bridge import ENTRY_FEATURES
+from solana_quant.evaluation.replay_runner import WATCH_AND_EXECUTION_FIELDS
 
 STRATEGIES = Path(__file__).resolve().parents[2] / "configs" / "strategies"
 
@@ -56,6 +58,12 @@ def test_offline_cli_archive_and_train_only_fit(tmp_path, monkeypatch):
     assert [row["split"] for row in rows] == ["train"] * 3 + ["test"] * 2
     assert all(row["label"] == 1 for row in rows)
     report = json.loads((first / "report.json").read_bytes())
+    ages = report["max_age_seconds"]
+    assert ages.keys() == ENTRY_FEATURES | WATCH_AND_EXECUTION_FIELDS
+    assert {field for field, age in ages.items() if age is None} == {
+        "mint_authority_revoked", "freeze_authority_revoked",
+    }
+    assert {age for age in ages.values() if age is not None} == {60}
     assert len(report["backends"]) == 6
     assert report["backends"]["logistic"]["eligible"] == 2
     assert report["backends"]["bramo-v1-nowallets"]["policy_comparison"]["mean_difference"] == 0

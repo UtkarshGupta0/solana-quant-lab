@@ -4,7 +4,7 @@ import json
 import tomllib
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -32,7 +32,7 @@ from solana_quant.evaluation.replay_runner import (
     WATCH_AND_EXECUTION_FIELDS,
     _entry_snapshot,
 )
-from solana_quant.features import FieldValue, MarketState, MarketStateConfig
+from solana_quant.features import FieldValue, MarketState, MarketStateConfig, default_max_ages
 from solana_quant.screening.config import is_number
 from solana_quant.simulator.execution import ExecutionParams, ExecutionResult, Order, _reserves, simulate
 from solana_quant.simulator.ledger import Ledger, _multiply, _subtract
@@ -341,6 +341,7 @@ def _write(path: Path, records: Iterable[dict]) -> None:
 def run_evaluation(
     fixture: Path, strategies: Path, exits: Path, out: Path, *,
     jev_max_calls: int | None = None, jev_archive: Path | None = None,
+    max_age: Mapping[str, timedelta | None] | None = None,
 ) -> None:
     """Evaluate frozen strategies and a train-only model, then archive the results."""
     if out.exists() or out.is_symlink():
@@ -356,8 +357,11 @@ def run_evaluation(
         raise ValueError(f"strategies must include {BASELINE}.toml")
     exit_config = watcher.load_config(exits)
     events = load_fixture(fixture)
-    ages = dict.fromkeys(ENTRY_FEATURES | WATCH_AND_EXECUTION_FIELDS, timedelta(seconds=DEFAULT_MAX_AGE_SECONDS))
-    market = MarketState(events, MarketStateConfig(ages))
+    ages = default_max_ages(ENTRY_FEATURES | WATCH_AND_EXECUTION_FIELDS, DEFAULT_MAX_AGE_SECONDS)
+    if max_age is not None:
+        ages.update(max_age)
+    market_config = MarketStateConfig(ages)
+    market = MarketState(events, market_config)
     requests = list(build_requests(events, market, configs[BASELINE]))
     counterfactuals = Counterfactuals(events, market, exit_config)
 
@@ -399,6 +403,7 @@ def run_evaluation(
     baseline = predictions[BASELINE]
     report = {
         "baseline": BASELINE,
+        "max_age_seconds": market_config.max_age_seconds,
         "exits_version": exit_config.rule_version,
         "split": asdict(split),
         "split_counts": {

@@ -17,8 +17,15 @@ START = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("fixture", sorted(FIXTURES.glob("*.jsonl")), ids=lambda path: path.stem)
-def test_zero_latency_matches_baseline(fixture, tmp_path):
-    run_replay(fixture, STRATEGIES / "bramo-v1.toml", EXITS, tmp_path)
+def test_zero_latency_matches_historical_baseline_with_authority_override(fixture, tmp_path):
+    # The historical goldens used the 60-second limit for both authority fields.
+    run_replay(
+        fixture, STRATEGIES / "bramo-v1.toml", EXITS, tmp_path,
+        max_age={"mint_authority_revoked": timedelta(seconds=60), "freeze_authority_revoked": timedelta(seconds=60)},
+    )
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    ages = manifest["parameters"]["max_age_seconds"]
+    assert ages["mint_authority_revoked"] == ages["freeze_authority_revoked"] == 60
 
     for name in ("decisions.jsonl", "summary.json"):
         assert (tmp_path / name).read_bytes() == (FIXTURES / "golden" / fixture.stem / name).read_bytes()

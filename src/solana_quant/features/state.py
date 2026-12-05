@@ -7,6 +7,14 @@ from types import MappingProxyType
 
 from solana_quant.data import Event, replay
 
+IRREVERSIBLE_FIELDS = frozenset({"mint_authority_revoked", "freeze_authority_revoked"})
+
+
+def default_max_ages(fields: Iterable[str], seconds: int) -> dict[str, timedelta | None]:
+    """Build per-field age limits for replay and evaluation."""
+    max_age = timedelta(seconds=seconds)
+    return {field: None if field in IRREVERSIBLE_FIELDS else max_age for field in fields}
+
 
 @dataclass(frozen=True)
 class FieldValue:
@@ -33,15 +41,22 @@ class Stale:
 
 @dataclass(frozen=True)
 class MarketStateConfig:
-    """Maximum age by field, with unlimited age for fields omitted from the mapping."""
+    """Maximum age by field, with unlimited age for absent or None entries."""
 
-    max_age: Mapping[str, timedelta]
+    max_age: Mapping[str, timedelta | None]
 
     def __post_init__(self) -> None:
         max_age = dict(self.max_age)
-        if any(age < timedelta(0) for age in max_age.values()):
+        if any(age is not None and age < timedelta(0) for age in max_age.values()):
             raise ValueError("max_age must be non-negative")
         object.__setattr__(self, "max_age", MappingProxyType(max_age))
+
+    @property
+    def max_age_seconds(self) -> dict[str, float | None]:
+        return {
+            field: age.total_seconds() if age is not None else None
+            for field, age in self.max_age.items()
+        }
 
 
 class MarketState:

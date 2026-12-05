@@ -23,6 +23,14 @@ code for details and does not repeat parameter values or output formats.
   when every gate passes. So an abstaining gate rejects the candidate
   ([engine.py](../src/solana_quant/screening/engine.py)).
 
+Replay, compare, and offline decision evaluation give
+`mint_authority_revoked` and `freeze_authority_revoked` no age limit by
+default. On an SPL mint, revoking either authority is irreversible, so a
+`true` observation stays true. A retained `false` observation can only
+keep the corresponding revocation gate closed until a newer observation
+shows revocation. It cannot cause a false approval. Both observations
+still become visible only at their respective `known_time`.
+
 An active bonding curve's `liquidity_usd` counts only its real quote-side reserves.
 DexScreener AMM liquidity counts both sides, making the figures unsuitable for direct
 comparison. The same liquidity threshold therefore makes the gate stricter for curve coins.
