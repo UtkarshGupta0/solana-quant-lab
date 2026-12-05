@@ -138,9 +138,22 @@ and 500 full-batch steps with learning rate 0.1.
 
 The report scores each policy on the same eligible test requests and reports
 denominators with false approval rates. Empty denominators produce JSON nulls.
-Offline backends record zero latency, tokens, and cost. Policy value uses net
+Deterministic rules and logistic backends record zero latency, tokens, and cost. Policy value uses net
 PnL for enter and zero for skip, compared per request with
 `bramo-v1-nowallets`. The paired 95% percentile interval uses 1,000 bootstrap
 resamples of 30-minute mint cohorts with seed 0. Each resample pools requests
 from the selected cohorts. Fewer than ten cohorts give descriptive results
 without an interval.
+
+When Jev is enabled or an archive is supplied, the report adds standalone Jev
+and router policies. The router uses the `bramo-v1-nowallets` verdict.
+It escalates when at least one gate abstains, every other gate passes or
+abstains, and all three hard gates (liquidity, mint authority, and freeze
+authority) pass. The standalone policy and router share the same Jev result
+for each test request. An archive replay preserves the original latency,
+token count, and cost.
+
+`escalations` counts all test requests that reach the router's fallback,
+including fallback errors and budget abstentions. `unnecessary_escalations`
+counts those requests whose returned choice equals the rules choice, even
+if the fallback returned its default after an error or budget abstention.

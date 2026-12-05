@@ -1,4 +1,4 @@
-"""Offline, point-in-time evaluation of entry decision policies."""
+"""Point-in-time evaluation of entry decision policies."""
 
 import json
 import tomllib
@@ -17,7 +17,9 @@ from statistics import mean
 from solana_quant import screening, watcher
 from solana_quant.data import Event, load_fixture, replay
 from solana_quant.decision.bridge import ENTRY_FEATURES, entry_request
+from solana_quant.decision.jev import ArchiveBackend, JevBackend
 from solana_quant.decision.logistic import LogisticBackend
+from solana_quant.decision.router import RouterBackend
 from solana_quant.decision.rules import RulesBackend
 from solana_quant.decision.types import Decision, DecisionRequest, EntryContext, _json_default
 from solana_quant.evaluation.replay_runner import (
@@ -336,10 +338,15 @@ def _write(path: Path, records: Iterable[dict]) -> None:
                                     default=_json_default) + "\n")
 
 
-def run_evaluation(fixture: Path, strategies: Path, exits: Path, out: Path) -> None:
+def run_evaluation(
+    fixture: Path, strategies: Path, exits: Path, out: Path, *,
+    jev_max_calls: int | None = None, jev_archive: Path | None = None,
+) -> None:
     """Evaluate frozen strategies and a train-only model, then archive the results."""
     if out.exists() or out.is_symlink():
         raise FileExistsError(f"evaluation output already exists: {out}")
+    if jev_max_calls is not None and (jev_archive is not None or jev_max_calls < 0):
+        raise ValueError("Jev requires either a non-negative live budget or an offline archive")
     configs = {}
     for path in sorted(strategies.glob("*.toml")):
         if path.resolve() == exits.resolve() or "price_stop" in tomllib.loads(path.read_text(encoding="utf-8")):
@@ -371,6 +378,22 @@ def run_evaluation(fixture: Path, strategies: Path, exits: Path, out: Path) -> N
     logistic = LogisticBackend(train)
     backends = {name: RulesBackend(config) for name, config in configs.items()}
     backends["logistic"] = logistic
+    jev_enabled = jev_max_calls is not None or jev_archive is not None
+    if jev_enabled and {"jev", "router"} & configs.keys():
+        raise ValueError("strategy names jev and router are reserved when Jev is enabled")
+    if jev_max_calls is not None:
+        out.mkdir(parents=True)
+        jev_archive = out / "jev-attempts.jsonl"
+        live = JevBackend(max_calls=jev_max_calls, archive=jev_archive)
+        for request, _ in test:
+            live.decide(request)
+
+    if jev_archive is not None:
+        # Both policies share the archived result and its original attempt accounting.
+        fallback = ArchiveBackend(jev_archive)
+        backends["jev"] = fallback
+        backends["router"] = RouterBackend(configs[BASELINE], fallback)
+
     predictions = {name: [backend.decide(request) for request, _ in test]
                    for name, backend in sorted(backends.items())}
     baseline = predictions[BASELINE]
@@ -397,7 +420,18 @@ def run_evaluation(fixture: Path, strategies: Path, exits: Path, out: Path) -> N
             "policy_comparison": policy_comparison((first[mint] for mint in split.test), paired),
         }
 
-    out.mkdir(parents=True)
+    if jev_enabled:
+        escalated = [
+            (decision, rules) for decision, rules in zip(predictions["router"], baseline, strict=True)
+            if decision.detail == "escalated"
+        ]
+        report["backends"]["router"].update(
+            escalations=len(escalated),
+            unnecessary_escalations=sum(decision.choice == rules.choice for decision, rules in escalated),
+        )
+
+    if jev_max_calls is None:
+        out.mkdir(parents=True)
     _write(out / "requests.jsonl", (
         {**vars(request), "options": [asdict(option) for option in request.options]}
         for request in requests

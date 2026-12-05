@@ -91,11 +91,11 @@ must not raise for provider failures; it returns `status="error"`. `request_hash
   Brier score and log loss (probabilistic backends); reliability table with 5 bins and counts; latency p50/p95 per
   attempt and total including retries; input tokens and cost; fallback counts by reason; avoidable abstentions
   (abstain or error on an eligible request where the backend produced no usable choice).
-- Jev lane: disabled unless `--enable-jev` and `--jev-max-calls N` are given. Key read from `TYPESAFE_API_KEY` at
+- Live Jev lane: enabled with `--enable-jev` and `--jev-max-calls N`. Key read from `TYPESAFE_API_KEY` at
   call time, sent only in the Authorization header to `https://api.typesafe.ai/v1/systemone`; redirects refused;
   errors and archives redacted. Model pinned `jev-1.14.0`; request built from the bridge state and the options as
   Choice criteria. Every attempt is archived (request hash, model version, parsed answer, usage, latency, status),
-  never the key; scoring re-runs offline from the archive. Retries: 429/529 with Retry-After or exponential backoff,
+  never the key; scoring re-runs offline with `--jev-archive FILE`. Retries: 429/529 with Retry-After or exponential backoff,
   at most 2, within a per-call deadline of 30 s; cost = reported input tokens x $0.042 per million summed over all
   attempts, unknown usage counted separately. Response validation: answer present, probabilities finite and
   normalized over exactly the options; otherwise status error.
