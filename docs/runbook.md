@@ -10,7 +10,7 @@ options. Only `collect` (without `--dry-run`) uses the network; `prepare-data`, 
 
 | Option | Meaning |
 |---|---|
-| `--source` | `dexscreener` (default), `jupiter` or `solana_rpc` (underscore, as in `--help`) |
+| `--source` | `dexscreener` (default), `jupiter`, `solana_rpc`, `helius_rpc` or `helius_holders` |
 | `--config` | collector TOML in `configs/data/` (allowed hosts, request ceilings, poll interval) |
 | `--tokens` | lookup list, one entry per line; `#` starts a comment, blank lines and duplicates are ignored |
 | `--out` | output directory, created if missing; files are appended to, never replaced |
@@ -50,6 +50,19 @@ quant-lab collect --source helius_rpc --config configs/data/helius-rpc.toml \
   --tokens runs/mints.txt --out runs/collect-helius-rpc --duration 120
 ```
 
+### Helius holder snapshots
+
+Export `SOLANA_RPC_API_KEY` and use one mint per line.
+
+```sh
+quant-lab collect --source helius_holders --config configs/data/helius-holders.toml \
+  --tokens runs/mints.txt --out runs/collect-helius-holders --duration 120
+```
+
+A successful poll costs four requests per mint. It fetches the largest accounts, the parsed token accounts,
+the unique owner accounts, then the mint supply. Each request and retry counts toward the configured
+limits. A dry run prints the initial keyless request for each mint. Later requests depend on live responses.
+
 ### Jupiter quotes (internal only)
 
 ```sh
@@ -75,7 +88,7 @@ Written by `src/solana_quant/collect/collector.py` into `--out`, in append mode:
 
 | File | Content |
 |---|---|
-| `raw.jsonl` | one record per HTTP response: `run_id`, `url`, `status`, `received_time`, `schema_version`, `sha256`, `body_base64` |
+| `raw.jsonl` | one record per HTTP response (holder transport failures also record an attempt with null status and body): `run_id`, `url`, `status`, `received_time`, `schema_version`, `sha256`, `body_base64` |
 | `events.jsonl` | decoded events (canonical JSON), plus `collection_error` events for transport errors, non-2xx statuses and undecodable bodies |
 | `runs.jsonl` | one run receipt per invocation with timing, stop reason, request and event counts, and the keyless `url` for Helius runs |
 
@@ -99,11 +112,12 @@ output is replaced atomically, and its parent directory must exist.
 quant-lab prepare-data \
   --events runs/collect-dexscreener/events.jsonl \
   --events runs/collect-solana-rpc/events.jsonl \
+  --events runs/collect-helius-holders/events.jsonl \
   --out runs/fixture.jsonl
 ```
 
 It keeps DexScreener `pair_snapshot` events (the highest-liquidity pool per mint and time) and Solana RPC
-`mint_authority` events as snapshots. It skips other events, including Helius `largest_accounts`,
+`mint_authority` events as snapshots and derives `top10_pct` from Helius `holder_snapshot` events. It skips other events, including Helius `largest_accounts`,
 `collection_error`, and all Jupiter events. It prints `written` and `skipped` counts per source and kind.
 
 ## 3. Replay

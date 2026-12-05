@@ -57,6 +57,28 @@ The event supplies neither `top10_pct` nor `creator_pct`.
 | `accounts[].amount` | string (decimal digits) | Token balance in base units | `src/solana_quant/collect/helius_rpc.py` |
 | `accounts[].decimals` | integer | Mint decimals | `src/solana_quant/collect/helius_rpc.py` |
 
+## helius_holders `holder_snapshot`
+
+A snapshot reports the lookup mint and uses the final response's receive time as its `known_time`.
+Accounts follow the order from `getTokenLargestAccounts`. Multiple token accounts with the same
+owner remain separate entries.
+
+| field | JSON type | meaning |
+| --- | --- | --- |
+| `supply` | string (decimal digits) | Total mint supply in base units |
+| `decimals` | integer | Mint decimals |
+| `complete_list` | boolean | The largest-accounts response contained fewer than 20 entries |
+| `accounts[].address` | string | Token account address |
+| `accounts[].owner` | string | Owner from the parsed token account |
+| `accounts[].owner_program` | string or null | Program that owns the owner account, or null if the owner account is absent |
+| `accounts[].amount` | string (decimal digits) | Balance from the largest-accounts response in base units |
+| `accounts[].exclusion` | string or null | Verified `pump_bonding_curve` or `pumpswap_pool`, otherwise null |
+
+Prepare-data computes `top10_pct = 100 × (sum of the 10 largest non-excluded amounts) / total mint supply`.
+Unverified pools, lockers, and absent owner accounts count as holders. A complete list can contribute
+fewer than 10 accounts. Zero supply or an incomplete list with fewer than 10 non-excluded accounts
+sets the replay field to null so the gate abstains, even if an earlier snapshot supplied a number.
+
 ## `collection_error` (any source)
 
 | field | JSON type | meaning | produced by (file) |
@@ -67,7 +89,7 @@ The event supplies neither `top10_pct` nor `creator_pct`.
 
 ## prepare-data `snapshot`
 
-Produced by `src/solana_quant/data/prepare.py` from dexscreener `pair_snapshot` and solana_rpc `mint_authority` payloads; `<-` gives the input path.
+Produced by `src/solana_quant/data/prepare.py` from DexScreener `pair_snapshot`, Solana RPC `mint_authority`, and Helius `holder_snapshot` payloads.
 
 | field | JSON type | meaning | input path | produced by (file) |
 | --- | --- | --- | --- | --- |
@@ -83,3 +105,4 @@ Produced by `src/solana_quant/data/prepare.py` from dexscreener `pair_snapshot` 
 | `reserve_quote` | number | Quote-side reserve in USD | `reserve_quote <- liquidity.usd - liquidity.base * priceUsd` | `src/solana_quant/data/prepare.py` |
 | `mint_authority_revoked` | boolean | Copied from the solana_rpc payload | `mint_authority_revoked <- mint_authority_revoked` | `src/solana_quant/data/prepare.py` |
 | `freeze_authority_revoked` | boolean | Copied from the solana_rpc payload | `freeze_authority_revoked <- freeze_authority_revoked` | `src/solana_quant/data/prepare.py` |
+| `top10_pct` | number or null | Share of total supply held by the largest eligible accounts | `holder_snapshot` formula above | `src/solana_quant/data/prepare.py` |

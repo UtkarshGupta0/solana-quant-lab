@@ -1,8 +1,9 @@
-"""Convert recorded market and mint-authority observations to offline replay snapshots."""
+"""Convert recorded market, mint-authority and holder observations to offline replay snapshots."""
 
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from datetime import datetime
+from decimal import Decimal, localcontext
 from itertools import chain
 from math import isfinite
 from pathlib import Path
@@ -13,6 +14,7 @@ from .fixtures import FixtureError, _decode_record, _replay_order
 
 _DEX_PAIR = ("dexscreener", "pair_snapshot")
 _RPC_MINT = ("solana_rpc", "mint_authority")
+_HOLDERS = ("helius_holders", "holder_snapshot")
 _AUTHORITY_FLAGS = ("mint_authority_revoked", "freeze_authority_revoked")
 _FIELDS = {
     "liquidity_usd": ("liquidity", "usd"),
@@ -68,6 +70,22 @@ def _snapshot_payload(payload: dict, event_time: datetime) -> dict[str, int | fl
     return fields
 
 
+def _holder_fields(payload: dict) -> dict[str, float | None]:
+    supply = int(payload["supply"])
+    amounts = sorted(
+        (int(account["amount"]) for account in payload["accounts"] if account["exclusion"] is None),
+        reverse=True,
+    )
+    if supply == 0 or (len(amounts) < 10 and not payload["complete_list"]):
+        # Clear any earlier observation so replay abstains at this availability time.
+        return {"top10_pct": None}
+    with localcontext() as context:
+        # Preserve precision for u64 balances until the final JSON-number conversion.
+        context.prec = 50
+        percentage = Decimal(100 * sum(amounts[:10])) / Decimal(supply)
+    return {"top10_pct": float(percentage)}
+
+
 def _read_events(path: Path) -> Iterator[tuple[Event, tuple[str, str]]]:
     with path.open("rb") as stream:
         for line_number, raw_line in enumerate(stream, start=1):
@@ -86,6 +104,9 @@ def _read_events(path: Path) -> Iterator[tuple[Event, tuple[str, str]]]:
                 elif group == _RPC_MINT:
                     record["kind"] = "snapshot"
                     record["payload"] = {field: payload[field] for field in _AUTHORITY_FLAGS if field in payload}
+                elif group == _HOLDERS:
+                    record["kind"] = "snapshot"
+                    record["payload"] = _holder_fields(payload)
                 else:
                     # Validate the envelope without carrying excluded payloads into replay.
                     record["payload"] = {}
@@ -104,12 +125,12 @@ def _pool_rank(event: Event) -> tuple:
 def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
     """Atomically replace out and count written outputs and skipped inputs by source and kind."""
     selected: dict[tuple[str, datetime], Event] = {}
-    authority_snapshots: list[Event] = []
+    enrichment_snapshots: list[Event] = []
     skipped: Counts = Counter()
     for path in paths:
         for event, group in _read_events(path):
-            if group == _RPC_MINT:
-                authority_snapshots.append(event)
+            if group in (_RPC_MINT, _HOLDERS):
+                enrichment_snapshots.append(event)
                 continue
             if group != _DEX_PAIR:
                 skipped[group] += 1
@@ -128,7 +149,7 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=out.parent, delete=False) as stream:
             temporary = Path(stream.name)
             # Sorting alone preserves every availability time even when event identities repeat.
-            for event in sorted(chain(selected.values(), authority_snapshots), key=_replay_order):
+            for event in sorted(chain(selected.values(), enrichment_snapshots), key=_replay_order):
                 stream.write(event.to_canonical_json() + "\n")
         temporary.replace(out)
         temporary = None
@@ -136,6 +157,5 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     written: Counts = Counter({("dexscreener", "snapshot"): len(selected)})
-    if authority_snapshots:
-        written[("solana_rpc", "snapshot")] = len(authority_snapshots)
+    written.update((event.source, event.kind) for event in enrichment_snapshots)
     return written, skipped

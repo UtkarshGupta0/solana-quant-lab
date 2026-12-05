@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from solana_quant import __version__
-from solana_quant.collect import helius_rpc, jupiter, solana_rpc
+from solana_quant.collect import helius_holders, helius_rpc, jupiter, solana_rpc
 from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
 from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     collection = commands.add_parser("collect", help="poll market data, mint authorities, or largest token accounts")
     collection.add_argument(
-        "--source", choices=("dexscreener", jupiter.SOURCE, solana_rpc.SOURCE, helius_rpc.SOURCE),
+        "--source", choices=("dexscreener", jupiter.SOURCE, solana_rpc.SOURCE, helius_rpc.SOURCE, helius_holders.SOURCE),
         default="dexscreener",
     )
     collection.add_argument("--config", required=True, type=Path, help="collector TOML settings")
@@ -133,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             out = args.out
             decoder = None
+            sequence = None
             transport_options = {}
             endpoint = None
             if args.source == jupiter.SOURCE:
@@ -150,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
                 config = solana_rpc.SolanaRpcConfig.load(args.config)
                 lookups = solana_rpc.read_solana_rpc_lookups(args.tokens)
                 decoder = solana_rpc.mint_authority_events
-            elif args.source == helius_rpc.SOURCE:
+            elif args.source in (helius_rpc.SOURCE, helius_holders.SOURCE):
                 if not args.dry_run:
                     api_key = os.environ.get(helius_rpc.API_KEY_ENV)
                     if not api_key:
@@ -158,7 +159,10 @@ def main(argv: list[str] | None = None) -> int:
                     transport_options["api_key"] = api_key
                 config = helius_rpc.HeliusRpcConfig.load(args.config)
                 lookups = helius_rpc.read_helius_rpc_lookups(args.tokens)
-                decoder = helius_rpc.largest_accounts_events
+                if args.source == helius_holders.SOURCE:
+                    sequence = helius_holders.holder_snapshot
+                else:
+                    decoder = helius_rpc.largest_accounts_events
                 endpoint = helius_rpc.URL
             else:
                 config = CollectionConfig.load(args.config)
@@ -173,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
                 from solana_quant.collect.http_transport import HttpTransport
 
                 collect(
-                    config, lookups, out, source=args.source, decoder=decoder,
+                    config, lookups, out, source=args.source, decoder=decoder, sequence=sequence,
                     transport=HttpTransport(
                         config.allowed_hosts, user_agent=config.user_agent, **transport_options,
                     ),
