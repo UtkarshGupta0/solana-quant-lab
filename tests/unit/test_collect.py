@@ -94,6 +94,20 @@ def test_transport_uses_configured_host_and_returns_http_error_body(configured):
     assert transport.request("GET", url, timeout=2) == (429, b"limited")
 
 
+def test_source_config_rejects_extra_host():
+    with pytest.raises(ValueError, match="allowed_hosts"):
+        CollectionConfig(allowed_hosts=("api.dexscreener.com", "example.test"))
+
+
+def test_source_config_accepts_mixed_case_public_host():
+    config = CollectionConfig(allowed_hosts=(" API.DexScreener.COM ",))
+    assert config.allowed_hosts == ("API.DexScreener.COM",)
+
+
+def test_public_dexscreener_config_loads():
+    assert CollectionConfig.load(CONFIG).allowed_hosts == ("api.dexscreener.com",)
+
+
 @pytest.mark.parametrize("value", [None, 42, "", " ", "agent\r\nHeader: value", "agent\x7f", "agent\x85"])
 def test_config_rejects_invalid_user_agent(value):
     with pytest.raises(ValueError, match="user_agent"):

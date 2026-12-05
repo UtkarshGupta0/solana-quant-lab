@@ -17,6 +17,7 @@ HOST = "api.mainnet.solana.com"
 
 @dataclass(frozen=True)
 class SolanaRpcConfig(CollectionConfig):
+    _public_host = HOST
     allowed_hosts: tuple[str, ...] = (HOST,)
     max_requests_per_minute: int = 60
 
