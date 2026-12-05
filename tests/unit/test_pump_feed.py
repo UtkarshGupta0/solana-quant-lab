@@ -119,25 +119,64 @@ def test_cap_failed_and_seen_signatures(tmp_path):
     assert [e["payload"]["signature"] for e in records(tmp_path / "events.jsonl")] == ["seen", "old", "new"]
 
 
-@pytest.mark.parametrize("case", ["ambiguous", "multiple", "missing account", "failed", "cpi"])
+@pytest.mark.parametrize(("lookup", "name", "buy_first"), [
+    (FEEDS[0], "CreateV2", False),
+    (FEEDS[1], "MigrateV2", True),
+])
+def test_matches_layout_instruction_among_buys(tmp_path, lookup, name, buy_first):
+    transaction = transactions()[name]
+    result = transaction["result"]
+    instructions = result["transaction"]["message"]["instructions"]
+    ix = instructions[0]
+    logs = result["meta"]["logMessages"]
+    buy = {**ix, "accounts": ["buy-account"] * len(ix["accounts"])}
+    buy_logs = [logs[0], "Program log: Instruction: BuyExactQuoteInV3", logs[-1]]
+    position = 0 if buy_first else 1
+    instructions.insert(position, buy)
+    offset = 0 if buy_first else len(logs)
+    logs[offset:offset] = buy_logs
+    receipt, _ = collect_feed(
+        tmp_path, [signatures("mixed"), transaction], lookups=[lookup],
+        launch_sample_mod=1, max_requests=2,
+    )
+    event, = records(tmp_path / "events.jsonl")
+    assert event["kind"] == lookup.kind
+    assert event["mint"] == "1" * 31 + "m"
+    assert event["pool"] == "1" * 31 + "p"
+    assert event["payload"]["instruction"] == name
+    assert event["payload"]["user"] == ("1" * 31 + "u" if not buy_first else None)
+    assert event["payload"]["quote_mint"] == ("1" * 31 + "q" if buy_first else None)
+    assert receipt["snapshots"] == 1
+    assert receipt["skipped"] == receipt["errors"] == 0
+
+
+@pytest.mark.parametrize("case", [
+    "ambiguous", "count mismatch", "missing account", "failed", "cpi", "inner name", "later name",
+])
 def test_skipped_transaction(tmp_path, case):
-    create = transactions()["Create"]
+    create = transactions()["CreateV2"]
     result = create["result"]
     instructions = result["transaction"]["message"]["instructions"]
     ix = instructions[0]
+    logs = result["meta"]["logMessages"]
     if case == "ambiguous":
-        result["meta"]["logMessages"].insert(2, "Program log: Instruction: CreateV2")
-    elif case == "multiple":
+        instructions.append(ix)
+        logs.extend(logs.copy())
+    elif case == "count mismatch":
         instructions.append(ix)
     elif case == "missing account":
-        ix["accounts"] = ix["accounts"][:7]
+        ix["accounts"] = []
     elif case == "failed":
         result["meta"]["err"] = {"InstructionError": [0, "InvalidArgument"]}
-    else:
-        logs = result["meta"]["logMessages"]
+    elif case == "cpi":
         logs[0] = logs[0].replace("[1]", "[2]")
         logs.insert(0, "Program OtherProgram invoke [1]")
         logs.append("Program OtherProgram success")
+    elif case == "inner name":
+        logs.insert(1, logs[0].replace("[1]", "[2]"))
+        logs.insert(3, logs[-1])
+    else:
+        logs.insert(1, "Program log: Instruction: Buy")
     receipt, calls = collect_feed(
         tmp_path, [signatures("first"), create, signatures(), signatures("first")],
         launch_sample_mod=1, max_requests=4,

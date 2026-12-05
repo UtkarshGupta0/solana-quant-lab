@@ -85,18 +85,21 @@ def _signature_rows(body: bytes) -> list[tuple[str, object]]:
     return rows
 
 
-def _instruction_names(logs: list[str]) -> set[str]:
+def _instruction_names(logs: list[str]) -> list[str | None]:
     prefix = "Program log: Instruction: "
-    stack = []
-    names = set()
-    has_invocations = any(line.startswith("Program ") and " invoke [" in line for line in logs)
+    stack: list[str] = []
+    names: list[str | None] = []
     for line in logs:
         if line.startswith(prefix):
-            if not has_invocations or stack == [PUMP_PROGRAM]:
-                names.add(line.removeprefix(prefix))
+            if names and stack == [PUMP_PROGRAM] and names[-1] is None:
+                names[-1] = line.removeprefix(prefix)
         elif line.startswith("Program "):
             program, _, action = line.removeprefix("Program ").partition(" ")
-            if action.startswith("invoke ["):
+            if action == "invoke [1]":
+                stack = [program]
+                if program == PUMP_PROGRAM:
+                    names.append(None)
+            elif stack and action.startswith("invoke ["):
                 stack.append(program)
             elif stack and stack[-1] == program and (action == "success" or action.startswith("failed:")):
                 stack.pop()
@@ -126,10 +129,16 @@ def _event(lookup: FeedLookup, signature: str, body: bytes, received: datetime) 
     pump = [ix for ix in instructions if ix["programId"] == PUMP_PROGRAM]
     names = _instruction_names(logs)
     layouts = _LAYOUTS[lookup.kind]
-    if len(pump) != 1 or len(names) != 1 or not names <= layouts.keys():
+    if len(pump) != len(names):
         return None
-    name, = names
-    accounts = pump[0].get("accounts")
+    matches = [
+        (name, ix) for name, ix in zip(names, pump, strict=True)
+        if name is not None and name in layouts
+    ]
+    if len(matches) != 1:
+        return None
+    (name, instruction), = matches
+    accounts = instruction.get("accounts")
     if not isinstance(accounts, list):
         return None
     fields = []
