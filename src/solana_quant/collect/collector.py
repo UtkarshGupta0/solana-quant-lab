@@ -126,6 +126,7 @@ def collect[LookupT: MarketLookup](
     clock: Clock,
     duration: float | None = None,
     source: str = SOURCE,
+    endpoint: str | None = None,
     decoder: Callable[[LookupT, bytes, datetime], list[Event]] | None = None,
 ) -> dict:
     if duration is not None:
@@ -243,6 +244,8 @@ def collect[LookupT: MarketLookup](
         "run_id": run_id, "schema_version": SCHEMA_VERSION, "started_time": started.isoformat(),
         "finished_time": clock.now().isoformat(), "stop_reason": reason, **counts,
     }
+    if endpoint is not None:
+        receipt["url"] = endpoint
     with (out / "runs.jsonl").open("a", encoding="utf-8") as runs:
         _append_json(runs, receipt)
     return receipt
