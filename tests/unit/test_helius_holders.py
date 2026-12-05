@@ -26,6 +26,8 @@ SWAP = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
 CURVE_DISC = bytes([23, 183, 248, 55, 96, 216, 172, 96])
 POOL_DISC = bytes([241, 154, 109, 4, 17, 177, 109, 188])
 CONFIG = Path(__file__).resolve().parents[2] / "configs/data/helius-holders.toml"
+CREATOR = "1" * 31 + "8"
+CREATOR_BYTES = bytes(31) + b"\x07"
 
 
 def _owner(program, data):
@@ -100,6 +102,7 @@ def test_collect_validates_exclusions_and_uses_final_receive_time(tmp_path):
     assert event["known_time"] == (START + timedelta(seconds=3)).isoformat(timespec="microseconds")
     payload = event["payload"]
     assert (payload["supply"], payload["decimals"], payload["complete_list"]) == ("9000", 6, True)
+    assert payload["creator"] is payload["creator_amount"] is None
     assert [account["address"] for account in payload["accounts"]] == ADDRESSES
     assert [account["owner"] for account in payload["accounts"]] == [*OWNERS[:5], OWNERS[1]]
     assert [account["amount"] for account in payload["accounts"]] == [str(900 - n) for n in range(6)]
@@ -111,8 +114,89 @@ def test_collect_validates_exclusions_and_uses_final_receive_time(tmp_path):
     prepared = tmp_path / "prepared.jsonl"
     assert main(["prepare-data", "--events", str(tmp_path / "events.jsonl"), "--out", str(prepared)]) == 0
     snapshot, = records(prepared)
-    assert snapshot["payload"] == {"top10_pct": 39.84444444444444}
+    assert snapshot["payload"] == {"top10_pct": 39.84444444444444, "creator_pct": None}
     assert snapshot["known_time"] == event["known_time"]
+
+
+def _creator_responses(curve_creator=b"", pool_creator=b""):
+    responses = _responses()
+    owners = responses[2]["result"]["value"]
+    owners[0] = _owner(PUMP, CURVE_DISC + bytes(41) + curve_creator)
+    owners[1] = _owner(SWAP, _pool() + bytes(40) + pool_creator)
+    # This pool has a different base mint and must never supply a creator.
+    owners[3] = _owner(SWAP, _pool(base_byte=1, account_byte=4) + bytes(72))
+    return responses
+
+
+def _creator_account(index, amount):
+    return {"pubkey": ADDRESSES[index], "account": {
+        "owner": (TOKEN, TOKEN_2022)[index],
+        "data": {"parsed": {"type": "account", "info": {
+            "mint": MINT, "owner": CREATOR, "tokenAmount": {"amount": amount},
+        }}},
+    }}
+
+
+@pytest.mark.parametrize(("curve", "pool", "amounts", "total", "percentage"), [
+    (CREATOR_BYTES, b"", [], "0", 0),
+    (b"", CREATOR_BYTES, ["90", "180"], "270", 3),
+    (CREATOR_BYTES, CREATOR_BYTES, ["9007199254740993", "2"], "9007199254740995", 100079991719344.39),
+])
+def test_creator_snapshot_and_prepare(tmp_path, curve, pool, amounts, total, percentage):
+    responses = _creator_responses(curve, pool)
+    responses.append(_response([_creator_account(index, amount) for index, amount in enumerate(amounts)]))
+    receipt, calls = _collect(tmp_path, responses, max_requests=5)
+    assert receipt["requests"] == receipt["responses"] == 5
+    assert (receipt["snapshots"], receipt["errors"], receipt["stop_reason"]) == (1, 0, "max_requests")
+    time, request = calls[-1]
+    assert time == 4
+    assert request["method"] == "getTokenAccountsByOwner"
+    assert request["params"] == [CREATOR, {"mint": MINT}, {"encoding": "jsonParsed", "commitment": "finalized"}]
+    assert [row["url"] for row in records(tmp_path / "raw.jsonl")] == [URL] * 5
+    event, = records(tmp_path / "events.jsonl")
+    assert event["known_time"] == (START + timedelta(seconds=4)).isoformat(timespec="microseconds")
+    assert (event["payload"]["creator"], event["payload"]["creator_amount"]) == (CREATOR, total)
+    prepared = tmp_path / "prepared.jsonl"
+    assert main(["prepare-data", "--events", str(tmp_path / "events.jsonl"), "--out", str(prepared)]) == 0
+    snapshot, = records(prepared)
+    assert snapshot["payload"] == {"top10_pct": 39.84444444444444, "creator_pct": percentage}
+
+
+@pytest.mark.parametrize(("curve", "pool"), [
+    (CREATOR_BYTES, bytes(31) + b"\x08"),
+    (bytes(32), b""),
+    (CREATOR_BYTES, bytes(32)),
+    (CREATOR_BYTES[:-1], CREATOR_BYTES[:-1]),
+])
+def test_unresolved_creator_skips_balance_lookup(tmp_path, curve, pool):
+    receipt, calls = _collect(tmp_path, _creator_responses(curve, pool))
+    assert len(calls) == 4
+    assert (receipt["snapshots"], receipt["errors"]) == (1, 0)
+    event, = records(tmp_path / "events.jsonl")
+    assert event["payload"]["creator"] is event["payload"]["creator_amount"] is None
+
+
+@pytest.mark.parametrize("field", ["mint", "owner", "tokenAmount", "program", "result"])
+def test_malformed_creator_response_fails_entire_snapshot(tmp_path, field):
+    account = _creator_account(0, "123")
+    info = account["account"]["data"]["parsed"]["info"]
+    if field == "program":
+        account["account"]["owner"] = PUMP
+    elif field != "result":
+        info[field] = ADDRESSES[0]
+    response = _response({} if field == "result" else [account])
+    receipt, _ = _collect(tmp_path, [*_creator_responses(CREATOR_BYTES), response], max_requests=5)
+    assert (receipt["requests"], receipt["snapshots"], receipt["errors"]) == (5, 0, 1)
+    event, = records(tmp_path / "events.jsonl")
+    assert event["kind"] == "collection_error"
+
+
+def test_request_budget_can_interrupt_creator_lookup(tmp_path):
+    receipt, calls = _collect(tmp_path, _creator_responses(CREATOR_BYTES))
+    assert len(calls) == receipt["requests"] == 4
+    assert (receipt["snapshots"], receipt["errors"], receipt["stop_reason"]) == (0, 1, "max_requests")
+    event, = records(tmp_path / "events.jsonl")
+    assert event["kind"] == "collection_error"
 
 
 @pytest.mark.parametrize("mutation", ["wrong-program", "wrong-mint", "middle-http", "base64", "mint-supply"])
@@ -161,7 +245,7 @@ def test_keyed_cli_and_dry_run(tmp_path, monkeypatch, capsys):
     tokens = tmp_path / "tokens"
     tokens.write_text(MINT)
     args = ["collect", "--source", SOURCE, "--tokens", str(tokens), "--config", str(CONFIG),
-            "--out", str(out), "--duration", "2"]
+            "--out", str(out), "--duration", "5"]
     monkeypatch.delenv(API_KEY_ENV, raising=False)
     with pytest.raises(SystemExit) as missing:
         main(args)
@@ -173,14 +257,15 @@ def test_keyed_cli_and_dry_run(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setenv(API_KEY_ENV, SENTINEL)
     monkeypatch.setattr("solana_quant.cli.SystemClock", FakeClock)
+    replies = iter(_creator_responses(CREATOR_BYTES))
 
     def opener(request, *, timeout):
         url = urlsplit(request.full_url)
         assert url._replace(query="").geturl() == URL
         assert parse_qs(url.query) == {"api-key": [SENTINEL]}
-        if json.loads(request.data)["method"] == "getTokenLargestAccounts":
-            return _reply(json.dumps(_responses()[0]).encode())
-        raise OSError(request.full_url + SENTINEL)
+        if json.loads(request.data)["method"] == "getTokenAccountsByOwner":
+            raise OSError(request.full_url + SENTINEL)
+        return _reply(json.dumps(next(replies)).encode())
 
     def transport(hosts, **kwargs):
         return HttpTransport(hosts, opener, **kwargs)
@@ -192,16 +277,18 @@ def test_keyed_cli_and_dry_run(tmp_path, monkeypatch, capsys):
     for path in out.iterdir():
         assert b"sentinel-helius-secret" not in path.read_bytes()
     raw = records(out / "raw.jsonl")
-    assert [row["status"] for row in raw] == [200, None]
-    assert b"sentinel-helius-secret" not in base64.b64decode(raw[0]["body_base64"])
+    assert [row["status"] for row in raw] == [200, 200, 200, 200, None]
+    assert all(row["url"] == URL for row in raw)
+    assert all(b"sentinel-helius-secret" not in base64.b64decode(row["body_base64"]) for row in raw[:-1])
     captured = capsys.readouterr()
     assert "sentinel-helius-secret" not in captured.out + captured.err
     with pytest.raises(OSError, match="^Authenticated HTTP request failed$") as error:
         transport([HOST], api_key=SENTINEL).request(
-            "POST", URL, timeout=1, body=b'{"method":"getMultipleAccounts"}',
+            "POST", URL, timeout=1, body=b'{"method":"getTokenAccountsByOwner"}',
             content_type="application/json",
         )
     assert error.value.__cause__ is error.value.__context__ is None
+    assert "sentinel-helius-secret" not in str(error.value)
 
 
 def test_retry_exhaustion_records_one_poll_error(tmp_path):

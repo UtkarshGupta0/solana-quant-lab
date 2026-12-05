@@ -59,8 +59,9 @@ quant-lab collect --source helius_holders --config configs/data/helius-holders.t
   --tokens runs/mints.txt --out runs/collect-helius-holders --duration 120
 ```
 
-A successful poll costs four requests per mint. It fetches the largest accounts, the parsed token accounts,
-the unique owner accounts, then the mint supply. Each request and retry counts toward the configured
+A successful poll costs four or five requests per mint. It fetches the largest accounts, the parsed token accounts,
+the unique owner accounts, then the mint supply. A resolved creator adds one request for that creator's
+token accounts for the mint. Each request and retry counts toward the configured
 limits. A dry run prints the initial keyless request for each mint. Later requests depend on live responses.
 
 ### Jupiter quotes (internal only)
@@ -117,7 +118,7 @@ quant-lab prepare-data \
 ```
 
 It keeps DexScreener `pair_snapshot` events (the highest-liquidity pool per mint and time) and Solana RPC
-`mint_authority` events as snapshots and derives `top10_pct` from Helius `holder_snapshot` events. It skips other events, including Helius `largest_accounts`,
+`mint_authority` events as snapshots and derives `top10_pct` and `creator_pct` from Helius `holder_snapshot` events. It skips other events, including Helius `largest_accounts`,
 `collection_error`, and all Jupiter events. It prints `written` and `skipped` counts per source and kind.
 
 ## 3. Replay
