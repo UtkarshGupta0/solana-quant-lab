@@ -1,0 +1,8 @@
+allowed_hosts = ["mainnet.helius-rpc.com"]
+max_requests_per_minute = 120
+max_requests = 2000
+max_duration_s = 300
+min_poll_interval_s = 30
+launch_sample_mod = 100
+migration_sample_mod = 1
+max_transactions_per_poll = 30

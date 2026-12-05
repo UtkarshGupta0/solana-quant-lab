@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from solana_quant import __version__
-from solana_quant.collect import helius_holders, helius_rpc, jupiter, solana_rpc
+from solana_quant.collect import helius_holders, helius_rpc, jupiter, pump_feed, solana_rpc
 from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
 from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
@@ -81,12 +81,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     collection = commands.add_parser("collect", help="poll market data, mint authorities, or largest token accounts")
     collection.add_argument(
-        "--source", choices=("dexscreener", jupiter.SOURCE, solana_rpc.SOURCE, helius_rpc.SOURCE, helius_holders.SOURCE),
+        "--source", choices=(
+            "dexscreener", jupiter.SOURCE, solana_rpc.SOURCE, helius_rpc.SOURCE,
+            helius_holders.SOURCE, pump_feed.SOURCE,
+        ),
         default="dexscreener",
     )
     collection.add_argument("--config", required=True, type=Path, help="collector TOML settings")
     collection.add_argument(
-        "--tokens", required=True, type=Path,
+        "--tokens", type=Path,
         help=(
             "one mint per line for Solana or Helius RPC, token or pair:ADDRESS for DexScreener, "
             "or INPUT_MINT OUTPUT_MINT AMOUNT for Jupiter"
@@ -136,6 +139,12 @@ def main(argv: list[str] | None = None) -> int:
             sequence = None
             transport_options = {}
             endpoint = None
+            skipped_count = None
+            if args.source == pump_feed.SOURCE:
+                if args.tokens is not None:
+                    raise ValueError("--tokens is not accepted for pump_feed")
+            elif args.tokens is None:
+                raise ValueError("the following arguments are required: --tokens")
             if args.source == jupiter.SOURCE:
                 config = jupiter.JupiterConfig.load(args.config)
                 lookups = jupiter.read_jupiter_lookups(args.tokens)
@@ -151,18 +160,26 @@ def main(argv: list[str] | None = None) -> int:
                 config = solana_rpc.SolanaRpcConfig.load(args.config)
                 lookups = solana_rpc.read_solana_rpc_lookups(args.tokens)
                 decoder = solana_rpc.mint_authority_events
-            elif args.source in (helius_rpc.SOURCE, helius_holders.SOURCE):
+            elif args.source in (helius_rpc.SOURCE, helius_holders.SOURCE, pump_feed.SOURCE):
                 if not args.dry_run:
                     api_key = os.environ.get(helius_rpc.API_KEY_ENV)
                     if not api_key:
                         raise ValueError(f"{helius_rpc.API_KEY_ENV} must be set for Helius RPC collection")
                     transport_options["api_key"] = api_key
-                config = helius_rpc.HeliusRpcConfig.load(args.config)
-                lookups = helius_rpc.read_helius_rpc_lookups(args.tokens)
-                if args.source == helius_holders.SOURCE:
-                    sequence = helius_holders.holder_snapshot
+                if args.source == pump_feed.SOURCE:
+                    config = pump_feed.PumpFeedConfig.load(args.config)
+                    lookups = pump_feed.FEEDS
+                    if not args.dry_run:
+                        feed = pump_feed.PumpFeed(config, out)
+                        sequence = feed.poll
+                        skipped_count = feed.skipped_count
                 else:
-                    decoder = helius_rpc.largest_accounts_events
+                    config = helius_rpc.HeliusRpcConfig.load(args.config)
+                    lookups = helius_rpc.read_helius_rpc_lookups(args.tokens)
+                    if args.source == helius_holders.SOURCE:
+                        sequence = helius_holders.holder_snapshot
+                    else:
+                        decoder = helius_rpc.largest_accounts_events
                 endpoint = helius_rpc.URL
             else:
                 config = CollectionConfig.load(args.config)
@@ -181,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
                     transport=HttpTransport(
                         config.allowed_hosts, user_agent=config.user_agent, **transport_options,
                     ),
-                    clock=SystemClock(), duration=args.duration, endpoint=endpoint,
+                    clock=SystemClock(), duration=args.duration, endpoint=endpoint, skipped_count=skipped_count,
                 )
         except (ValueError, OSError, OverflowError, RuntimeError) as error:
             collection.error(str(error))

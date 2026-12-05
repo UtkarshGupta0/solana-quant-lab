@@ -21,7 +21,7 @@ Source: official repository pump-fun/pump-public-docs at commit e244b35ba70864c0
 - Live chain for the pilot mint: the largest token account (958309117425880 raw units, 6 decimals) is a Token-2022
   account for the mint; its owner `6f4bPVZ2sFXio4kox99y23oxhbLYhuJbxpkqFBu7LKxc` is a 207-byte account owned by the
   pump program, i.e. the bonding curve.
-- Not verified here: Raydium or other AMM pools and lockers. Whether `creator` can change after creation is unverified.
+- Not verified here: Raydium or other AMM pools and lockers.
 - Live check of the `BondingCurve.creator` offset (2026-12-05): for mint
   `JDcTgkyPgrdDbJkAhoM2Hw1Z5mwSAuDPh4NgJnUjpump`, `helius_holders` decoded creator
   `Cm19SGBFQQ21A1N8ZHH7YQTPNBNCKv3Ed4easotYZ6hv`. The mint's oldest transaction (found by paging
@@ -34,3 +34,27 @@ Source: official repository pump-fun/pump-public-docs at commit e244b35ba70864c0
   After `creator` (bytes 49..81) come `is_mayhem_mode` (81), `is_cashback_coin` (82) and `quote_mint` (83..115);
   `quote_mint` is `Pubkey::default()` for SOL-paired coins, and USDC or another mint otherwise. Reserves are raw
   units of the quote asset (lamports for SOL).
+
+## Launch and migration discovery
+
+The feed addresses were provided in the collector specification. They were selected by their pump
+account roles, the mint authority used by the create instructions and the withdraw authority used by
+the migration instructions. Polling signatures for those accounts scopes discovery to transactions
+referencing the corresponding authority.
+
+| Feed | Authority | Address |
+| --- | --- | --- |
+| Launch | Mint authority | `TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM` |
+| Migration | Withdraw authority | `39azUYFWPz3VHgKCf3VChUwbpURdCHRxjWVowf5jUJjg` |
+
+Zero-based indices in the top-level pump instruction accounts, from `idl/pump.json`:
+
+| IDL instruction | Log name | Mint | Bonding curve or pool | User | Quote mint |
+| --- | --- | --- | --- | --- | --- |
+| `create` | `Create` | 0 | 2 (bonding curve) | 7 | |
+| `create_v2` | `CreateV2` | 0 | 2 (bonding curve) | 5 | |
+| `migrate` | `Migrate` | 2 | 9 (pool) | | |
+| `migrate_v2` | `MigrateV2` | 2 | 10 (pool) | | 3 |
+
+The IDL also includes `set_creator` and `migrate_bonding_curve_creator`. These instructions can change
+`BondingCurve.creator` after creation.
