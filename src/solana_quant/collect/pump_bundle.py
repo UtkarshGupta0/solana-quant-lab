@@ -164,6 +164,9 @@ class PumpBundle:
             if len(page) < _PAGE_SIZE:
                 break
             request = _request("getSignaturesForAddress", lookup.mint, limit=_PAGE_SIZE, before=page[-1][0])
+        else:
+            # A full final page leaves the oldest signature and creation slot unverified.
+            return [self._event(lookup, received, pages_read)]
 
         scanned: dict[str, dict] = {}
         scanned_slot = None

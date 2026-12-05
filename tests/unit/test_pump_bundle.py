@@ -101,15 +101,27 @@ def test_bundle_gains_and_seen_mint(tmp_path, extra_buyers):
     assert same_event == event
 
 
-def test_pages_exhausted_without_creation(tmp_path):
+def test_full_final_page_emits_incomplete_bundle_within_request_budget(tmp_path):
+    signatures = [_signature(f"s{i}") for i in range(1000)]
+    _, calls, (event,) = _collect(tmp_path, [
+        {"result": signatures}, *({"result": _transaction()} for _ in range(4)),
+    ], max_pages=1, max_requests=5)
+    assert len(calls) == 1
+    assert event["kind"] == "bundle"
+    assert event["payload"] == {
+        "creation_signature": None, "slot": None, "wallets": [], "complete": False, "pages_read": 1,
+    }
+
+
+def test_history_exhausted_without_creation(tmp_path):
     first = [_signature(f"failed-{i}", err="failed") for i in range(1000)]
-    second = [_signature(f"older-{i}", err="failed") for i in range(998)]
-    second += [_signature("wrong-program"), _signature("wrong-mint")]
+    second = [_signature("wrong-program"), _signature("wrong-mint")]
     _, calls, (event,) = _collect(tmp_path, [
         {"result": first}, {"result": second},
         {"result": _transaction(name="Create", mint=CREATOR)},
         {"result": _transaction(name="CreateV2", program=SWAP)},
     ], max_pages=2)
+    assert len(calls) == 4
     assert calls[1]["params"] == [MINT, {"limit": 1000, "commitment": "finalized", "before": "failed-999"}]
     assert event["payload"] == {
         "creation_signature": None, "slot": None, "wallets": [], "complete": False, "pages_read": 2,

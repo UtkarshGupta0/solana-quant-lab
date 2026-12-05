@@ -91,7 +91,9 @@ The collector attempts each unrecorded mint once per run. Each finalized signatu
 read, and batch of up to 100 candidate owner accounts costs one RPC credit. The total is the number
 of pages plus the successful signatures inspected for creation, plus the remaining successful
 creation-slot signatures, plus owner batches and retries. Older high-activity mints can exhaust
-the request or time budget during creation search. An interrupted lookup records a collection
+the request or time budget during creation search. If the last allowed signature page is full,
+the collector records an incomplete bundle after pagination, with no transaction reads.
+An interrupted lookup records a collection
 error and is eligible on a future run. A recorded bundle, including an incomplete bundle, is
 skipped on subsequent runs to the same output directory.
 
