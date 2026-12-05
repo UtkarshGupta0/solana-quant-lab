@@ -26,6 +26,9 @@ code for details and does not repeat parameter values or output formats.
 An active bonding curve's `liquidity_usd` counts only its real quote-side reserves.
 DexScreener AMM liquidity counts both sides, making the figures unsuitable for direct
 comparison. The same liquidity threshold therefore makes the gate stricter for curve coins.
+The SOL/USD rate comes from the pair's own `priceUsd / priceNative`, which can be stale for a
+quiet pair: in the 2026-12-05 pilot three curve pairs implied 54-57 USD while PumpSwap pairs
+implied 61.6 USD, so curve liquidity may read roughly 7-12% low (again stricter, not looser).
 
 ## Cost model
 
