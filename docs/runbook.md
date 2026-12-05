@@ -164,6 +164,20 @@ It keeps DexScreener `pair_snapshot` events (the highest-liquidity pool per mint
 `mint_authority` events as snapshots and derives `top10_pct` and `creator_pct` from Helius `holder_snapshot` events. It skips other events, including Helius `largest_accounts`,
 `collection_error`, and all Jupiter events. It prints `written` and `skipped` counts per source and kind.
 
+### Add qualifying wallets
+
+Add a `[[wallets]]` table to `configs/wallets/qualifying.toml` for each activity
+interval. Set `address` to the wallet's 32–44 character base58 address and
+`source` to a non-empty description of where it came from. Set `added` to the
+actual time the wallet was added, using an RFC 3339 UTC timestamp such as
+`2026-12-06T12:00:00Z`. Never backdate `added`. To end an interval, set
+`removed` to a later RFC 3339 UTC timestamp. The wallet stops qualifying at
+`removed`. Keep prior intervals and add a new table for any later readmission.
+Intervals for the same address must be disjoint and may touch at their endpoints.
+
+Pass `--wallets configs/wallets/qualifying.toml` to the `prepare-data` command
+above to enable wallet enrichment. The shipped list starts empty.
+
 ## 3. Replay
 
 ```sh

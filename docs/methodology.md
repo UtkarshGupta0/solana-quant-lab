@@ -52,6 +52,25 @@ accounts. The field is absent without a complete bundle observation or with zero
 
 Both calculations preserve raw balances through Decimal division before converting to JSON numbers.
 
+### Qualifying wallet observations
+
+At each holder snapshot, `prepare-data --wallets` uses wallets whose activity interval
+includes the snapshot's `known_time`. Without an active wallet, both wallet fields are
+omitted. Count each active owner once if it has any positive, non-excluded listed
+account. On an incomplete holder list this is a lower bound, so the minimum-quorum
+gate can only become stricter.
+
+For sales, sum each active wallet's non-excluded listed balances across accounts
+within each snapshot. Compare this mint's observations in the inclusive 60-minute
+window ending at the current snapshot's `known_time`. For tied availability times,
+use replay order, then list completeness and sorted wallet balances to break
+remaining ties. Count a wallet once if its visible balance falls below an earlier
+balance. A previously visible wallet missing from a complete list has zero visible
+balance. If it is missing from any subsequent incomplete list in the window,
+omit the sale field even if another observation shows a decrease. The count misses
+sales by wallets never visible in the window. A visible balance decrease can also
+reflect changing list coverage or a transfer.
+
 ## Cost model
 
 Orders are simulated against a constant-product pool built from the
