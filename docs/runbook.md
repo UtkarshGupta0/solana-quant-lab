@@ -2,7 +2,7 @@
 
 Exact commands for the `quant-lab` CLI (`src/solana_quant/cli.py`). Run every command from the repository root
 with the project installed (see Setup in [README.md](../README.md)). `quant-lab <command> --help` lists all
-options. Only `collect` (without `--dry-run`) uses the network; `prepare-data`, `replay` and `compare` are offline.
+options. Only `collect` (without `--dry-run`) uses the network; `prepare-data`, `replay`, `compare` and `evaluate-decisions` are offline.
 
 ## 1. Collect
 
@@ -238,3 +238,28 @@ are in `pilot.jsonl`. Child exit codes are recorded there. The CLI exits with st
 and 1 when a collector fails on two consecutive attempts. Skipping a collector preserves its failure
 streak, and a successful attempt clears it. The duration is checked before each round, so an admitted
 round can finish after the pilot deadline.
+
+## Evaluate entry decisions offline
+
+Use a prepared fixture that contains Helius holder observations and market
+snapshots with price, liquidity, and simulated pool reserves.
+
+```sh
+quant-lab evaluate-decisions \
+  --fixture data/fixtures/events.jsonl \
+  --strategies configs/strategies \
+  --exits configs/strategies/bramo-v1-exits.toml \
+  --out runs/decision-evaluation
+```
+
+The strategies directory must include `bramo-v1-nowallets.toml`. The command
+requires a new output directory and runs without network access or API keys.
+It writes four reproducible files.
+
+- `requests.jsonl` holds every thinned request and its hash.
+- `labels.jsonl` links each request to its primary and secondary outcomes and mint split.
+- `decisions.jsonl` records each backend's decisions on test requests.
+- `report.json` records the cutoff, split counts, fitted logistic parameters,
+  backend metrics, and paired policy-value comparisons.
+
+See [methodology.md](methodology.md) for the split, labeling, and bootstrap rules.

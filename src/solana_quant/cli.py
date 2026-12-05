@@ -11,6 +11,7 @@ from solana_quant.collect import helius_holders, helius_rpc, jupiter, pump_bundl
 from solana_quant.collect.collector import CollectionConfig, SystemClock, collect, read_lookups
 from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
+from solana_quant.evaluation.decisions import run_evaluation
 from solana_quant.evaluation.replay_runner import (
     DEFAULT_CASH,
     DEFAULT_EXECUTION,
@@ -80,6 +81,11 @@ def main(argv: list[str] | None = None) -> int:
         "--max-slippage-pct", type=_decimal_arg, default=DEFAULT_SLIPPAGE,
         help="maximum slippage fraction (0.01 means 1%%)",
     )
+    evaluate = commands.add_parser("evaluate-decisions", help="evaluate entry decisions offline")
+    evaluate.add_argument("--fixture", required=True, type=Path, help="versioned JSONL input")
+    evaluate.add_argument("--strategies", required=True, type=Path, help="directory of screening TOML rules")
+    evaluate.add_argument("--exits", required=True, type=Path, help="watcher TOML rules")
+    evaluate.add_argument("--out", required=True, type=Path, help="new output directory")
     collection = commands.add_parser("collect", help="poll market data, mint authorities, or largest token accounts")
     collection.add_argument(
         "--source", choices=(
@@ -136,6 +142,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (ValueError, OSError, OverflowError) as error:
             compare.error(str(error))
+    elif args.command == "evaluate-decisions":
+        try:
+            run_evaluation(args.fixture, args.strategies, args.exits, args.out)
+        except (ValueError, OSError, TypeError, OverflowError) as error:
+            evaluate.error(str(error))
     elif args.command == "pilot":
         try:
             reason = run_pilot(PilotConfig.load(args.config), args.out)
