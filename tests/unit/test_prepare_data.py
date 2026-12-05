@@ -243,3 +243,22 @@ def test_rpc_authorities_join_dex_snapshots_at_known_time(tmp_path, capsys, dex_
     assert {
         field: value.value for field, value in state.as_of("synthetic", authority.known_time).items()
     } == {"price_usd": 1.25, **flags}
+
+
+def test_helius_largest_accounts_are_counted_as_skipped(tmp_path, capsys):
+    source = _write(
+        tmp_path / "events.jsonl",
+        _event({"priceUsd": 1}),
+        _event(
+            {"slot": 42, "accounts": [{"address": "account", "amount": "1000", "decimals": 9}]},
+            source="helius_rpc", kind="largest_accounts", pool=None,
+        ),
+    )
+    out = tmp_path / "fixture.jsonl"
+    assert _prepare(out, source) == 0
+    assert set(capsys.readouterr().out.splitlines()) == {
+        "written dexscreener snapshot: 1",
+        "skipped helius_rpc largest_accounts: 1",
+    }
+    event, = load_fixture(out)
+    assert event.payload == {"price_usd": 1}

@@ -39,6 +39,17 @@ quant-lab collect --source solana_rpc --config configs/data/solana-rpc.toml \
   --tokens runs/mints.txt --out runs/collect-solana-rpc --duration 120
 ```
 
+### Helius JSON-RPC largest token accounts
+
+Set and export `SOLANA_RPC_API_KEY` in the shell that runs the collector. Use one mint per line in
+the tokens file. The collector adds the credential when opening the HTTPS request and records the
+keyless endpoint in its output.
+
+```sh
+quant-lab collect --source helius_rpc --config configs/data/helius-rpc.toml \
+  --tokens runs/mints.txt --out runs/collect-helius-rpc --duration 120
+```
+
 ### Jupiter quotes (internal only)
 
 ```sh
@@ -66,7 +77,7 @@ Written by `src/solana_quant/collect/collector.py` into `--out`, in append mode:
 |---|---|
 | `raw.jsonl` | one record per HTTP response: `run_id`, `url`, `status`, `received_time`, `schema_version`, `sha256`, `body_base64` |
 | `events.jsonl` | decoded events (canonical JSON), plus `collection_error` events for transport errors, non-2xx statuses and undecodable bodies |
-| `runs.jsonl` | one run receipt per invocation: `run_id`, `schema_version`, `started_time`, `finished_time`, `stop_reason`, and the counts `requests`, `responses`, `retries`, `snapshots`, `errors` |
+| `runs.jsonl` | one run receipt per invocation with timing, stop reason, request and event counts, and the keyless `url` for Helius runs |
 
 ### Stop reasons in the run receipt
 
@@ -92,8 +103,8 @@ quant-lab prepare-data \
 ```
 
 It keeps DexScreener `pair_snapshot` events (the highest-liquidity pool per mint and time) and Solana RPC
-`mint_authority` events as snapshots. Other events, including `collection_error` and all Jupiter events, are
-skipped. It prints `written` and `skipped` counts per source and kind.
+`mint_authority` events as snapshots. It skips other events, including Helius `largest_accounts`,
+`collection_error`, and all Jupiter events. It prints `written` and `skipped` counts per source and kind.
 
 ## 3. Replay
 

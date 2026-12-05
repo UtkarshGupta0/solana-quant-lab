@@ -43,6 +43,20 @@ Jupiter quotes are internal-only: never committed, published or shared; see [doc
 | `mint_authority_revoked` | boolean | `true` when the mint's `mintAuthority` is null; present only when the account info has `mintAuthority` | `src/solana_quant/collect/solana_rpc.py` |
 | `freeze_authority_revoked` | boolean | `true` when the mint's `freezeAuthority` is null; present only when the account info has `freezeAuthority` | `src/solana_quant/collect/solana_rpc.py` |
 
+## helius_rpc `largest_accounts`
+
+Each event uses the lookup mint and reports up to 20 token accounts in RPC response order.
+The accounts are token accounts and may share an owner. Prepare-data counts this event as skipped.
+The event supplies neither `top10_pct` nor `creator_pct`.
+
+| field | JSON type | meaning | produced by (file) |
+| --- | --- | --- | --- |
+| `slot` | integer | Finalized RPC context slot | `src/solana_quant/collect/helius_rpc.py` |
+| `accounts` | array of objects | Largest token accounts in response order | `src/solana_quant/collect/helius_rpc.py` |
+| `accounts[].address` | string | Token account address | `src/solana_quant/collect/helius_rpc.py` |
+| `accounts[].amount` | string (decimal digits) | Token balance in base units | `src/solana_quant/collect/helius_rpc.py` |
+| `accounts[].decimals` | integer | Mint decimals | `src/solana_quant/collect/helius_rpc.py` |
+
 ## `collection_error` (any source)
 
 | field | JSON type | meaning | produced by (file) |
