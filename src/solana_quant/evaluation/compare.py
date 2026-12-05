@@ -3,7 +3,6 @@
 import hashlib
 import json
 from collections.abc import Sequence
-from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -11,15 +10,12 @@ from itertools import product
 from pathlib import Path
 
 from solana_quant import screening
-from solana_quant.evaluation.metrics import metrics
 from solana_quant.evaluation.replay_runner import (
     DEFAULT_CASH,
     DEFAULT_EXECUTION,
     DEFAULT_SLIPPAGE,
     run_replay,
 )
-from solana_quant.evaluation.reporting import report_decimal
-from solana_quant.simulator.ledger import Ledger
 
 
 def run_comparison(
@@ -71,34 +67,25 @@ def run_comparison(
         execution = replace(DEFAULT_EXECUTION, fee_pct=fee, latency=timedelta(seconds=seconds))
         run_dir = out / f"run-{index:03d}"
         run_dir.mkdir(parents=True)
+        variant = {"kind": kind, "strategy": strategy, "removed_gate": gate}
         run_replay(
             fixture, config, exits, run_dir, starting_cash=starting_cash, execution=execution,
-            max_slippage_pct=max_slippage_pct,
+            max_slippage_pct=max_slippage_pct, comparison_variant=variant,
         )
-        with (
-            closing(Ledger(run_dir / "ledger.sqlite")) as ledger,
-            (run_dir / "decisions.jsonl").open(encoding="utf-8") as log,
-        ):
-            stats = metrics(ledger, (json.loads(line) for line in log))
         summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
         row = {
-            "kind": kind,
-            "strategy": strategy,
+            **variant,
             "strategy_sha256": config.rule_version if config is not None else None,
-            "removed_gate": gate,
             "fee_pct": str(fee),
             "latency_s": execution.latency.total_seconds(),
             "artifacts": run_dir.name,
             "realized_pnl": summary["realized_pnl"],
             "ending_cash": summary["ending_cash"],
-            "metrics": {
-                key: report_decimal(value) if isinstance(value, Decimal) else value
-                for key, value in stats.items()
-            },
+            "metrics": summary["metrics"],
         }
         rows.append(row)
         cells = (
-            strategy, gate or "", row["fee_pct"], row["latency_s"], stats["trade_count"],
+            strategy, gate or "", row["fee_pct"], row["latency_s"], row["metrics"]["trade_count"],
             row["realized_pnl"], row["metrics"]["max_drawdown"],
         )
         table.append("| " + " | ".join(str(cell).replace("|", r"\|") for cell in cells) + " |")

@@ -195,3 +195,19 @@ For `insider_bundle_pct`, `upper` starts with the sum of non-excluded listed bal
 bundle wallets. For an incomplete holder list, add the smallest listed balance once per bundle
 wallet with no listed account. The upper bound assumes at most one unlisted token account per
 wallet. LP held in a locker receives zero credit in the LP burn share.
+
+## Replay execution records
+
+`manifest.json` contains the integer `decision_log_schema_version`. The current
+version is 2. Earlier manifests without the field describe implicit version 1.
+
+These fields appear in `screening.entry`, `exit_intent.execution`, and
+`settlement.execution`.
+
+| Field | JSON type | Meaning |
+| --- | --- | --- |
+| `fill_id` | string or null | Exact ledger fill identifier. Null when there is no fill. |
+| `fee` | string or null | Exact ledger fee in quote units. Null when there is no fill. |
+| `exact_qty` | string or null | Ledger quantity before display rounding. May be omitted on outcomes without a fill. |
+| `exact_price` | string or null | Ledger price in quote units per token before display rounding. May be omitted on outcomes without a fill. |
+| `qty`, `price` | string or null | Settlement display values, rounded to eight fractional digits using half-even rounding. Null when there is no fill. |
