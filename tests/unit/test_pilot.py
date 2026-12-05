@@ -12,6 +12,7 @@ from solana_quant.collect.collector import CollectionConfig
 from solana_quant.collect.helius_rpc import HeliusRpcConfig
 from solana_quant.collect.pump_bundle import PumpBundleConfig
 from solana_quant.collect.pump_feed import PumpFeedConfig
+from solana_quant.collect.solana_rpc import SolanaRpcConfig
 from solana_quant.pilot import PilotConfig, run_pilot
 
 CONFIG = Path("configs/pilot/graduates-2026-12.toml")
@@ -66,7 +67,12 @@ def test_shipped_config(config):
     assert (feed.launch_sample_mod, feed.migration_sample_mod) == (100, 1)
     dex = CollectionConfig.load(config.collectors["dex"])
     holders = HeliusRpcConfig.load(config.collectors["holders"])
-    for collector, limits in ((dex, (100, 600, 300, 60)), (holders, (240, 1500, 300, 180))):
+    authority = SolanaRpcConfig.load(config.collectors["authority"])
+    assert authority.allowed_hosts == ("api.mainnet.solana.com",)
+    for collector, limits in (
+        (dex, (100, 600, 300, 60)), (holders, (240, 1500, 300, 180)),
+        (authority, (60, 120, 300, 300)),
+    ):
         assert (
             collector.max_requests_per_minute, collector.max_requests,
             collector.max_duration_s, collector.min_poll_interval_s,
@@ -77,6 +83,7 @@ def test_shipped_config(config):
 @pytest.mark.parametrize("key,value", [
     ("track_s", "true"), ("total_duration_s", "0"), ("round_s", "inf"),
     ("helius_credit_budget", "-1"), ("feed", '"missing.toml"'), ("dex", None),
+    ("authority", None), ("authority", '"missing.toml"'),
 ])
 def test_invalid_config(config, tmp_path, key, value):
     settings = CONFIG.read_text()
@@ -102,6 +109,10 @@ def test_tracking_parallel_launch_and_environment(config, tmp_path, monkeypatch)
     feed_event(tmp_path, "wrong-source", 0, source="other")
     append(tmp_path / "bundle/events.jsonl", source="pump_bundle", kind="bundle", mint="A")
     append(tmp_path / "bundle/events.jsonl", source="pump_bundle", kind="error", mint="Z")
+    authority_events = tmp_path / "authority/events.jsonl"
+    append(authority_events, source="solana_rpc", kind="mint_authority", mint="Z")
+    append(authority_events, source="solana_rpc", kind="error", mint="A")
+    append(authority_events, source="other", kind="mint_authority", mint="A")
     calls = {}
     children = []
     seconds = 0
@@ -112,6 +123,8 @@ def test_tracking_parallel_launch_and_environment(config, tmp_path, monkeypatch)
         assert argv[1:4] == ["-m", "solana_quant.cli", "collect"]
         assert float(argv[argv.index("--duration") + 1]) == config.round_s
         source = argv[argv.index("--source") + 1]
+        if source == "solana_rpc":
+            assert Path(argv[argv.index("--tokens") + 1]) == tmp_path / "tokens/round-1-authority.txt"
         calls[source] = (
             Path(argv[argv.index("--tokens") + 1]).read_text() if "--tokens" in argv else None
         )
@@ -121,7 +134,7 @@ def test_tracking_parallel_launch_and_environment(config, tmp_path, monkeypatch)
 
     def pause(_seconds):
         nonlocal seconds
-        assert len(children) == 4
+        assert len(children) == 5
         for child in children:
             child.returncode = 0
         seconds = 1
@@ -129,12 +142,13 @@ def test_tracking_parallel_launch_and_environment(config, tmp_path, monkeypatch)
     assert run_pilot(replace(config, track_s=20, total_duration_s=1), tmp_path,
                      now=lambda: NOW, elapsed=lambda: seconds, pause=pause, spawn=spawn) == "duration"
     assert calls == {"pump_feed": None, "dexscreener": "A\nZ\n", "helius_holders": "A\nZ\n",
-                     "pump_bundle": "Z\n"}
+                     "pump_bundle": "Z\n", "solana_rpc": "A\n"}
     assert all(child.waited for child in children)
     rows = receipts(tmp_path)
     assert rows[0] == {
         "round": 1, "started": NOW.isoformat(), "finished": NOW.isoformat(), "tracked_count": 2,
-        "exit_codes": dict.fromkeys(("feed", "dex", "holders", "bundle"), 0), "helius_requests": 0,
+        "exit_codes": dict.fromkeys(("feed", "dex", "holders", "bundle", "authority"), 0),
+        "helius_requests": 0,
     }
     assert rows[1] == {"stop_reason": "duration", "config_sha256": config.sha256}
     assert all(sentinel not in path.read_text() for path in tmp_path.rglob("*") if path.is_file())
@@ -144,6 +158,7 @@ def test_budget_uses_largest_delta_and_skips_empty_collectors(config, tmp_path):
     append(tmp_path / "holders/runs.jsonl", requests=2)
     append(tmp_path / "bundle/runs.jsonl", requests=1)
     append(tmp_path / "dex/runs.jsonl", requests=100)
+    append(tmp_path / "authority/runs.jsonl", requests=120)
     counts = iter([4, 1])
 
     def spawn(argv, **kwargs):
@@ -162,6 +177,7 @@ def test_failure_streak_is_per_collector_and_survives_skips(config, tmp_path):
     feed_path = tmp_path / "feed/events.jsonl"
     feed_event(tmp_path, "mint", 0)
     append(tmp_path / "bundle/events.jsonl", source="pump_bundle", kind="bundle", mint="mint")
+    append(tmp_path / "authority/events.jsonl", source="solana_rpc", kind="mint_authority", mint="mint")
     feed_codes = iter([1, 0, 1])
     holders_codes = iter([1, 1])
     times = iter([NOW, NOW + timedelta(seconds=1), NOW + timedelta(seconds=2)])
@@ -186,6 +202,7 @@ def test_failure_streak_is_per_collector_and_survives_skips(config, tmp_path):
     assert [row["exit_codes"] for row in receipts(tmp_path)[:-1]] == [
         {"feed": 1, "dex": 0, "holders": 1}, {"feed": 0}, {"feed": 1, "dex": 0, "holders": 1},
     ]
+    assert not list((tmp_path / "tokens").glob("*-authority.txt"))
 
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
@@ -204,7 +221,7 @@ def test_interruption_terminates_and_reaps_children(config, tmp_path, sig):
 
     assert run_pilot(config, tmp_path, now=lambda: NOW, pause=pause, spawn=spawn) == "interrupted"
     assert signal.getsignal(sig) == previous
-    assert len(children) == 4
+    assert len(children) == 5
     assert all(child.terminated and child.waited for child in children)
     assert receipts(tmp_path)[-1] == {"stop_reason": "interrupted", "config_sha256": config.sha256}
 

@@ -16,6 +16,7 @@ SOURCES = {
     "dex": "dexscreener",
     "holders": "helius_holders",
     "bundle": "pump_bundle",
+    "authority": "solana_rpc",
 }
 
 
@@ -138,24 +139,25 @@ def run_pilot(
             tracked = _tracked(out, started, config.track_s)
             tracked_file = tokens_dir / f"round-{round_number}.txt"
             _write_tokens(tracked_file, tracked)
-            bundled = {
-                row["mint"]
-                for row in _rows(out / "bundle" / "events.jsonl")
-                if row["source"] == "pump_bundle" and row["kind"] == "bundle"
-            }
-            pending_bundle = tracked - bundled
-            bundle_file = tokens_dir / f"round-{round_number}-bundle.txt"
-            if pending_bundle:
-                _write_tokens(bundle_file, pending_bundle)
+            token_files = {"dex": tracked_file, "holders": tracked_file} if tracked else {}
+            for name, kind in (("bundle", "bundle"), ("authority", "mint_authority")):
+                observed = {
+                    row["mint"]
+                    for row in _rows(out / name / "events.jsonl")
+                    if row["source"] == SOURCES[name] and row["kind"] == kind
+                }
+                pending = tracked - observed
+                if pending:
+                    path = tokens_dir / f"round-{round_number}-{name}.txt"
+                    _write_tokens(path, pending)
+                    token_files[name] = path
 
             children = {}
             try:
                 for name, source in SOURCES.items():
                     if interrupted:
                         break
-                    if name in ("dex", "holders") and not tracked:
-                        continue
-                    if name == "bundle" and not pending_bundle:
+                    if name != "feed" and name not in token_files:
                         continue
                     argv = [
                         sys.executable, "-m", "solana_quant.cli", "collect", "--source", source,
@@ -163,7 +165,7 @@ def run_pilot(
                         "--out", str(out / name),
                     ]
                     if name != "feed":
-                        argv.extend(("--tokens", str(bundle_file if name == "bundle" else tracked_file)))
+                        argv.extend(("--tokens", str(token_files[name])))
                     children[name] = spawn(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 while not interrupted and any(child.poll() is None for child in children.values()):
                     pause(0.1)
