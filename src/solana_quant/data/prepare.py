@@ -76,14 +76,18 @@ def _holder_fields(payload: dict) -> dict[str, float | None]:
         (int(account["amount"]) for account in payload["accounts"] if account["exclusion"] is None),
         reverse=True,
     )
-    if supply == 0 or (len(amounts) < 10 and not payload["complete_list"]):
-        # Clear any earlier observation so replay abstains at this availability time.
-        return {"top10_pct": None}
+    # Clear unavailable observations so replay abstains at this availability time.
+    fields: dict[str, float | None] = {"top10_pct": None}
     with localcontext() as context:
         # Preserve precision for u64 balances until the final JSON-number conversion.
         context.prec = 50
-        percentage = Decimal(100 * sum(amounts[:10])) / Decimal(supply)
-    return {"top10_pct": float(percentage)}
+        if supply and (len(amounts) >= 10 or payload["complete_list"]):
+            fields["top10_pct"] = float(Decimal(100 * sum(amounts[:10])) / Decimal(supply))
+        if "creator" in payload and "creator_amount" in payload:
+            fields["creator_pct"] = None
+            if payload["creator"] is not None and supply:
+                fields["creator_pct"] = float(Decimal(100 * int(payload["creator_amount"])) / Decimal(supply))
+    return fields
 
 
 def _read_events(path: Path) -> Iterator[tuple[Event, tuple[str, str]]]:

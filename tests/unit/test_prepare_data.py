@@ -300,3 +300,21 @@ def test_holder_percentage_uses_only_ten_largest_eligible_accounts(tmp_path):
     assert _prepare(out, source) == 0
     snapshot, = load_fixture(out)
     assert snapshot.payload == {"top10_pct": 52.77777777777778}
+
+
+@pytest.mark.parametrize(("supply", "creator_fields", "expected"), [
+    ("100", {}, {"top10_pct": None}),
+    ("100", {"creator": None, "creator_amount": None}, {"top10_pct": None, "creator_pct": None}),
+    ("0", {"creator": "creator-address", "creator_amount": "20"}, {"top10_pct": None, "creator_pct": None}),
+    ("100", {"creator": "creator-address", "creator_amount": "20"}, {"top10_pct": None, "creator_pct": 20}),
+])
+def test_prepare_creator_percentage_with_insufficient_top10_data(tmp_path, supply, creator_fields, expected):
+    event = _event(
+        {"supply": supply, "complete_list": False, "accounts": [], **creator_fields},
+        source="helius_holders", kind="holder_snapshot", pool=None,
+    )
+    source = _write(tmp_path / "holders.jsonl", event)
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    snapshot, = load_fixture(out)
+    assert snapshot.payload == expected
