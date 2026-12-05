@@ -102,7 +102,7 @@ def test_collect_validates_exclusions_and_uses_final_receive_time(tmp_path):
     assert event["known_time"] == (START + timedelta(seconds=3)).isoformat(timespec="microseconds")
     payload = event["payload"]
     assert (payload["supply"], payload["decimals"], payload["complete_list"]) == ("9000", 6, True)
-    assert payload["creator"] is payload["creator_amount"] is None
+    assert payload["creator"] is payload["creator_amount"] is payload["lp"] is None
     assert [account["address"] for account in payload["accounts"]] == ADDRESSES
     assert [account["owner"] for account in payload["accounts"]] == [*OWNERS[:5], OWNERS[1]]
     assert [account["amount"] for account in payload["accounts"]] == [str(900 - n) for n in range(6)]
@@ -145,16 +145,17 @@ def _creator_account(index, amount):
 def test_creator_snapshot_and_prepare(tmp_path, curve, pool, amounts, total, percentage):
     responses = _creator_responses(curve, pool)
     responses.append(_response([_creator_account(index, amount) for index, amount in enumerate(amounts)]))
-    receipt, calls = _collect(tmp_path, responses, max_requests=5)
-    assert receipt["requests"] == receipt["responses"] == 5
+    responses.append(_response({"amount": "0"}))
+    receipt, calls = _collect(tmp_path, responses, max_requests=len(responses))
+    assert receipt["requests"] == receipt["responses"] == len(responses)
     assert (receipt["snapshots"], receipt["errors"], receipt["stop_reason"]) == (1, 0, "max_requests")
-    time, request = calls[-1]
+    time, request = calls[4]
     assert time == 4
     assert request["method"] == "getTokenAccountsByOwner"
     assert request["params"] == [CREATOR, {"mint": MINT}, {"encoding": "jsonParsed", "commitment": "finalized"}]
-    assert [row["url"] for row in records(tmp_path / "raw.jsonl")] == [URL] * 5
+    assert [row["url"] for row in records(tmp_path / "raw.jsonl")] == [URL] * len(responses)
     event, = records(tmp_path / "events.jsonl")
-    assert event["known_time"] == (START + timedelta(seconds=4)).isoformat(timespec="microseconds")
+    assert event["known_time"] == (START + timedelta(seconds=len(responses) - 1)).isoformat(timespec="microseconds")
     assert (event["payload"]["creator"], event["payload"]["creator_amount"]) == (CREATOR, total)
     prepared = tmp_path / "prepared.jsonl"
     assert main(["prepare-data", "--events", str(tmp_path / "events.jsonl"), "--out", str(prepared)]) == 0
@@ -169,8 +170,10 @@ def test_creator_snapshot_and_prepare(tmp_path, curve, pool, amounts, total, per
     (CREATOR_BYTES[:-1], CREATOR_BYTES[:-1]),
 ])
 def test_unresolved_creator_skips_balance_lookup(tmp_path, curve, pool):
-    receipt, calls = _collect(tmp_path, _creator_responses(curve, pool))
-    assert len(calls) == 4
+    responses = _creator_responses(curve, pool)
+    responses.append(_response({"amount": "0"}))
+    receipt, calls = _collect(tmp_path, responses, max_requests=5)
+    assert [call["method"] for _, call in calls[4:]] == ["getTokenSupply"]
     assert (receipt["snapshots"], receipt["errors"]) == (1, 0)
     event, = records(tmp_path / "events.jsonl")
     assert event["payload"]["creator"] is event["payload"]["creator_amount"] is None
@@ -337,3 +340,58 @@ def test_curve_account_payload(tmp_path, length, quote, account_count, expected_
         "virtual_token_reserves": str(reserves[0]), "virtual_quote_reserves": str(reserves[1]),
         "real_token_reserves": str(reserves[2]), "real_quote_reserves": str(reserves[3]),
     })
+
+
+@pytest.mark.parametrize(("pool_supply", "mint_supply", "percentage"), [
+    (100, "0", 100),
+    (100, "25", 75),
+    (100, "125", 0),
+    (0, "0", None),
+    (100, 25, None),
+])
+def test_lp_supply_and_prepare(tmp_path, pool_supply, mint_supply, percentage):
+    responses = _responses()
+    lp_bytes = bytes(31) + b"\x07"
+    pool_data = bytearray(_pool() + bytes(40))
+    pool_data[107:139] = lp_bytes
+    pool_data[203:211] = pool_supply.to_bytes(8, "little")
+    responses[2]["result"]["value"][1] = _owner(SWAP, pool_data)
+    responses.append(_response({"amount": mint_supply}))
+    receipt, calls = _collect(tmp_path, responses, max_requests=5)
+    assert receipt["requests"] == receipt["responses"] == 5
+    assert calls[-1][1]["method"] == "getTokenSupply"
+    assert calls[-1][1]["params"] == [CREATOR, {"commitment": "finalized"}]
+    event, = records(tmp_path / "events.jsonl")
+    if isinstance(mint_supply, int):
+        assert event["kind"] == "collection_error"
+        assert receipt["errors"] == 1
+        return
+    assert event["payload"]["lp"] == {
+        "pool": OWNERS[1], "lp_mint": CREATOR, "lp_supply": str(pool_supply),
+        "lp_mint_supply": mint_supply,
+    }
+    prepared = tmp_path / "prepared.jsonl"
+    assert main(["prepare-data", "--events", str(tmp_path / "events.jsonl"), "--out", str(prepared)]) == 0
+    snapshot, = records(prepared)
+    if percentage is None:
+        assert "lp_locked_or_burned_pct" not in snapshot["payload"]
+    else:
+        assert snapshot["payload"]["lp_locked_or_burned_pct"] == percentage
+
+
+@pytest.mark.parametrize("ambiguous", [True, False])
+def test_lp_lookup_requires_one_pool_and_remaining_budget(tmp_path, ambiguous):
+    responses = _responses()
+    owners = responses[2]["result"]["value"]
+    owners[1] = _owner(SWAP, _pool() + bytes(40))
+    if ambiguous:
+        owners[3] = _owner(SWAP, _pool(account_byte=4) + bytes(40))
+    receipt, calls = _collect(tmp_path, responses)
+    assert len(calls) == receipt["requests"] == 4
+    event, = records(tmp_path / "events.jsonl")
+    if ambiguous:
+        assert event["kind"] == "holder_snapshot"
+        assert event["payload"]["lp"] is None
+    else:
+        assert event["kind"] == "collection_error"
+        assert receipt["stop_reason"] == "max_requests"
