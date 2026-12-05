@@ -73,11 +73,17 @@ owner remain separate entries.
 | `accounts[].owner_program` | string or null | Program that owns the owner account, or null if the owner account is absent |
 | `accounts[].amount` | string (decimal digits) | Balance from the largest-accounts response in base units |
 | `accounts[].exclusion` | string or null | Verified `pump_bonding_curve` or `pumpswap_pool`, otherwise null |
+| `creator` | string or null | Coin creator pubkey decoded from excluded owner accounts. Null when no field can be decoded, decoded pubkeys disagree, or the only pubkey is all zeros |
+| `creator_amount` | string (decimal digits) or null | Sum of the creator's finalized token account balances for this mint in base units. Zero for an empty account list and null when `creator` is null |
 
 Prepare-data computes `top10_pct = 100 × (sum of the 10 largest non-excluded amounts) / total mint supply`.
 Unverified pools, lockers, and absent owner accounts count as holders. A complete list can contribute
 fewer than 10 accounts. Zero supply or an incomplete list with fewer than 10 non-excluded accounts
 sets the replay field to null so the gate abstains, even if an earlier snapshot supplied a number.
+
+Prepare-data computes `creator_pct = 100 × creator_amount / supply`. Zero supply or a null
+creator clears the replay field to null so the gate abstains. Older snapshots without both
+creator fields omit `creator_pct` from their replay update.
 
 ## `collection_error` (any source)
 
@@ -106,3 +112,4 @@ Produced by `src/solana_quant/data/prepare.py` from DexScreener `pair_snapshot`,
 | `mint_authority_revoked` | boolean | Copied from the solana_rpc payload | `mint_authority_revoked <- mint_authority_revoked` | `src/solana_quant/data/prepare.py` |
 | `freeze_authority_revoked` | boolean | Copied from the solana_rpc payload | `freeze_authority_revoked <- freeze_authority_revoked` | `src/solana_quant/data/prepare.py` |
 | `top10_pct` | number or null | Share of total supply held by the largest eligible accounts | `holder_snapshot` formula above | `src/solana_quant/data/prepare.py` |
+| `creator_pct` | number or null | Share of total supply held by the coin creator | `holder_snapshot` formula above | `src/solana_quant/data/prepare.py` |

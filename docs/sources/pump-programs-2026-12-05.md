@@ -16,7 +16,9 @@ Source: official repository pump-fun/pump-public-docs at commit e244b35ba70864c0
 - PumpSwap `Pool` fields in order: `pool_bump` u8, `index` u16, `creator` pubkey, `base_mint` pubkey, `quote_mint`
   pubkey, `lp_mint` pubkey, `pool_base_token_account` pubkey, `pool_quote_token_account` pubkey, `lp_supply` u64,
   `coin_creator` pubkey, then later fields.
+- The collector reads `BondingCurve.creator` from `data[49:81]` and `Pool.coin_creator` from
+  `data[211:243]`. These zero-based slices include the 8-byte account discriminator in the offset.
 - Live chain for the pilot mint: the largest token account (958309117425880 raw units, 6 decimals) is a Token-2022
   account for the mint; its owner `6f4bPVZ2sFXio4kox99y23oxhbLYhuJbxpkqFBu7LKxc` is a 207-byte account owned by the
   pump program, i.e. the bonding curve.
-- Not verified here: Raydium or other AMM pools, lockers, and whether `creator` can change after creation.
+- Not verified here: Raydium or other AMM pools and lockers. Whether `creator` can change after creation is unverified.
