@@ -104,6 +104,32 @@ the holder snapshot's `known_time`, within 60 seconds inclusive. The arithmetic 
 until conversion to a JSON number. Holder snapshots omit this field when the calculation is
 unavailable or a DexScreener liquidity value already exists in replay order.
 
+## pump_feed `launch` and `migration`
+
+A launch reports the mint and bonding curve in the event's `mint` and `pool` fields. A migration
+reports the mint and destination pool. `event_time` is the transaction's UTC block time, and
+`known_time` is when the transaction response arrived.
+
+| field | JSON type | meaning |
+| --- | --- | --- |
+| `signature` | string | Finalized transaction signature |
+| `slot` | integer | Transaction slot, also stored on the event |
+| `block_time` | integer | RPC `blockTime` in Unix seconds |
+| `instruction` | string | `Create` or `CreateV2` for launches, `Migrate` or `MigrateV2` for migrations |
+| `user` | string or null | Submitting user account for launches |
+| `quote_mint` | string or null | Quote asset's mint account for `MigrateV2` |
+
+Each feed polls the latest 1,000 finalized signatures. A candidate must have a null signature error
+and be unseen. It is selected when the first eight bytes of the SHA-256 digest of its UTF-8 signature,
+interpreted as a big-endian unsigned integer, are divisible by the feed's sample modulus. The launch
+modulus defaults to 100 and the migration modulus defaults to 1. The collector fetches selected
+transactions oldest first, up to the configured cap per feed poll. The remainder stays eligible while
+it is still in the signature page. Existing `pump_feed` event signatures in the output directory are
+seen on startup. Within the run, successfully processed transactions are seen even if they yielded
+no event. The receipt's `skipped` count tracks those transactions without an event.
+
+A feed-level `collection_error` uses the feed address as `mint` and null for `pool`.
+
 ## `collection_error` (any source)
 
 | field | JSON type | meaning | produced by (file) |

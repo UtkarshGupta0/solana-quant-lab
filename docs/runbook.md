@@ -10,9 +10,9 @@ options. Only `collect` (without `--dry-run`) uses the network; `prepare-data`, 
 
 | Option | Meaning |
 |---|---|
-| `--source` | `dexscreener` (default), `jupiter`, `solana_rpc`, `helius_rpc` or `helius_holders` |
+| `--source` | `dexscreener` (default), `jupiter`, `solana_rpc`, `helius_rpc`, `helius_holders` or `pump_feed` |
 | `--config` | collector TOML in `configs/data/` (allowed hosts, request ceilings, poll interval) |
-| `--tokens` | lookup list, one entry per line; `#` starts a comment, blank lines and duplicates are ignored |
+| `--tokens` | lookup list required for sources other than `pump_feed`. Use one entry per line. Comments start with `#`, and blank lines and duplicates are ignored |
 | `--out` | output directory, created if missing; files are appended to, never replaced |
 | `--duration S` | stop after S seconds if that is shorter than the configured `max_duration_s` |
 | `--dry-run` | print the request order and exit without making requests or writing files |
@@ -64,6 +64,19 @@ the unique owner accounts, then the mint supply. A resolved creator adds one req
 token accounts for the mint. Each request and retry counts toward the configured
 limits. A dry run prints the initial keyless request for each mint. Later requests depend on live responses.
 
+### Pump launch and migration feeds
+
+Export `SOLANA_RPC_API_KEY`. The source uses two built-in authority addresses, so omit `--tokens`.
+
+```sh
+quant-lab collect --source pump_feed --config configs/data/pump-feed.toml \
+  --out runs/collect-pump-feed --duration 120
+```
+
+Each feed poll costs 1 + selected transactions credits: one signature-page request and one request
+per selected transaction. The default cap is 30 transactions per feed poll. Retries count toward
+the configured request limit. A dry run prints the two initial keyless signature requests.
+
 ### Jupiter quotes (internal only)
 
 ```sh
@@ -89,7 +102,7 @@ Written by `src/solana_quant/collect/collector.py` into `--out`, in append mode:
 
 | File | Content |
 |---|---|
-| `raw.jsonl` | one record per HTTP response (holder transport failures also record an attempt with null status and body): `run_id`, `url`, `status`, `received_time`, `schema_version`, `sha256`, `body_base64` |
+| `raw.jsonl` | one record per HTTP response (multi-request sequence transport failures also record an attempt with null status and body): `run_id`, `url`, `status`, `received_time`, `schema_version`, `sha256`, `body_base64` |
 | `events.jsonl` | decoded events (canonical JSON), plus `collection_error` events for transport errors, non-2xx statuses and undecodable bodies |
 | `runs.jsonl` | one run receipt per invocation with timing, stop reason, request and event counts, and the keyless `url` for Helius runs |
 
