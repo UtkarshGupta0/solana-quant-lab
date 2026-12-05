@@ -40,6 +40,7 @@ One line per module from brief §4. Every path is under `src/solana_quant/`. Tod
 | Market state | Per-mint/pool state, observation validity, feature derivation, dedup, event ordering, stale-data handling | `src/solana_quant/features/` |
 | Discovery | Filter the universe, enforce age and data availability, emit bounded candidate batches | `src/solana_quant/discovery/` |
 | Screening | Deterministic safety, concentration, wallet-activity and momentum gates (optional social evidence) | `src/solana_quant/screening/` |
+| Decision | Typed entry requests, deterministic rules backend and simulated order admission | `src/solana_quant/decision/` |
 | Strategy | Versioned strategy specs, strict vetoes, position/risk constraints, reason codes | `src/solana_quant/strategies/` |
 | Simulator | Executable quote model, fees, impact, slippage, latency, capacity, failed/partial fills, order lifecycle, ledger | `src/solana_quant/simulator/` |
 | Watcher | Monitor simulated holds: protective, partial, trailing and time exits; stale inputs; health problems | `src/solana_quant/watcher/` |

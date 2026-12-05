@@ -28,6 +28,8 @@ from pathlib import Path
 
 from solana_quant import __version__, screening, watcher
 from solana_quant.data import load_fixture, replay
+from solana_quant.decision import RulesBackend, admit, entry_request
+from solana_quant.decision.types import _ReplayEntryContext
 from solana_quant.evaluation.reporting import report_decimal
 from solana_quant.features import FieldValue, MarketState, MarketStateConfig
 from solana_quant.screening.engine import DERIVED_INPUTS
@@ -145,6 +147,9 @@ def run_replay(
         raise ValueError("latency and max age must be nonnegative")
 
     strategy_config = screening.load_config(strategy) if isinstance(strategy, (str, Path)) else strategy
+    backend = (
+        RulesBackend(strategy_config, _replay_empty_pass=True) if strategy_config is not None else None
+    )
     gates_config = strategy_config.gates if strategy_config is not None else ()
     exit_config = watcher.load_config(exits)
     fields = WATCH_AND_EXECUTION_FIELDS | {
@@ -274,17 +279,14 @@ def run_replay(
                 **cash_state(),
             }))
 
-        for event in events if strategy_config is not None else ():
+        for event in events if backend is not None else ():
             mint, t = event.mint, event.known_time
             while pending and pending[0].fill_time <= t:
                 settle(pending.popleft())
             if mint in pending_buys or mint in pending_exits:
                 continue
             if mint not in holdings:
-                verdict = (
-                    screening.screen(market, mint, t, strategy_config)
-                    if gates_config else screening.Verdict(True, strategy_config.rule_version, ())
-                )
+                verdict = backend.evaluate(market, mint, t)
                 gates = []
                 for gate in verdict.gates:
                     if gate.outcome != "pass":
@@ -299,25 +301,35 @@ def run_replay(
                     "passed": verdict.passed, "gates": gates, "rule_version": verdict.rule_version,
                 }
                 if verdict.passed:
-                    order = Order(f"{event.dedup_key}:buy", mint, "buy", t, BUY_SIZE, max_slippage_pct)
+                    snapshot = None
                     if not guard.allows_entry(t, len(holdings) + len(pending_buys)):
                         record["entry"] = {"status": "BLOCKED", "reason": "daily_risk_guard"}
-                    elif delayed:
-                        if _subtract(ledger.cash, reserved) < order.size:
-                            record["entry"] = {"status": "BLOCKED", "reason": "insufficient_cash"}
-                        else:
+                    elif delayed and _subtract(ledger.cash, reserved) < BUY_SIZE:
+                        record["entry"] = {"status": "BLOCKED", "reason": "insufficient_cash"}
+                    elif not delayed and (snapshot := _entry_snapshot(market, mint, t)) is None:
+                        record["entry"] = {"status": "BLOCKED", "reason": "invalid_entry_snapshot"}
+                    else:
+                        context = _ReplayEntryContext(
+                            mint=mint, as_of=t, order_id=f"{event.dedup_key}:buy", ticket=BUY_SIZE,
+                            max_slippage_pct=max_slippage_pct, held=mint in holdings,
+                            pending=mint in pending_buys or mint in pending_exits, guard_allows=True,
+                            cash=ledger.cash, reserved_cash=reserved, snapshot_valid=snapshot is not None,
+                            strategy_config=strategy_config, verdict=verdict, delayed=delayed,
+                        )
+                        request = entry_request(market, mint, t, context, fields)
+                        order = admit(backend.decide(request), context)
+                        if order is not None and delayed:
                             item = PendingOrder(order, t + execution.latency)
                             pending.append(item)
                             pending_buys.add(mint)
                             reserved = _add(reserved, order.size)
                             record["entry"] = {"status": "PENDING", **item.timing()}
-                    elif (snapshot := _entry_snapshot(market, mint, t)) is None:
-                        record["entry"] = {"status": "BLOCKED", "reason": "invalid_entry_snapshot"}
-                    else:
-                        result = simulate(order, market, ledger, execution)
-                        record["entry"] = _execution_record(result)
-                        if result.status in FILL_STATUSES:
-                            apply_buy(mint, snapshot, result)
+                        elif order is not None:
+                            assert snapshot is not None
+                            result = simulate(order, market, ledger, execution)
+                            record["entry"] = _execution_record(result)
+                            if result.status in FILL_STATUSES:
+                                apply_buy(mint, snapshot, result)
                 if delayed:
                     record.update(cash_state())
                 log.write(_json(record))
