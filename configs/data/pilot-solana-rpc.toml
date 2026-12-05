@@ -1,0 +1,5 @@
+allowed_hosts = ["api.mainnet.solana.com"]
+max_requests_per_minute = 60
+max_requests = 120
+max_duration_s = 300
+min_poll_interval_s = 300
