@@ -76,7 +76,7 @@ The project brief ([brief.md](brief.md), section 8) sets four rules:
 4. Record negative and failed results, along with how many variants were
    tried.
 
-At present the code offers `replay` and `compare`. `compare` runs
+`compare` runs
 strategies, single-gate ablations and a cash baseline over a grid of fee
 and latency settings for sensitivity analysis
 ([compare.py](../src/solana_quant/evaluation/compare.py)). The code has no
@@ -88,3 +88,40 @@ following them.
 
 Model backends can only choose among options derived from trusted point-in-time state.
 Exits stay deterministic and are evaluated by the watcher.
+
+## Offline decision evaluation
+
+`evaluate-decisions` samples each mint at Helius holder-snapshot availability
+times where the latest known token age is at least ten minutes. It keeps the
+first candidate and then the next candidate at least five minutes later. The
+decision bridge archives point-in-time features and baseline gate results
+under a fixed context with an empty portfolio, 1,000 cash units, and a clear
+risk guard. Each screening policy evaluates the same archived features.
+
+Each request starts a separate 25-unit simulated buy with the replay execution
+and freshness defaults. The watcher evaluates later observations of that mint.
+At six hours after the request, the evaluator attempts to liquidate remaining
+tokens at the last available snapshot with valid reserves. It values any
+remaining tokens at zero. Net PnL above zero gives label 1. Breakeven and losses
+give label 0. Failed entries and trades still open when the fixture ends
+before the horizon are ineligible. Independent 30-minute and two-hour trades
+measure the sign of realized returns from executable sells at those times,
+including returns on the filled quantity of a partial sell.
+
+Mints are ordered by first request time. The cutoff uses the zero-based index
+floor(0.6 × mint count), and all mints tied at the cutoff go into test.
+An earlier mint is purged if any primary label lacks a resolved availability
+time or resolves at or after the cutoff. Logistic standardization and weight
+fitting use eligible train rows. The model encodes missingness with one
+indicator per numeric feature and uses zero for its standardized value.
+Training uses a zero initialization, L2 penalty of 1 on feature weights,
+and 500 full-batch steps with learning rate 0.1.
+
+The report scores each policy on the same eligible test requests and reports
+denominators with false approval rates. Empty denominators produce JSON nulls.
+Offline backends record zero latency, tokens, and cost. Policy value uses net
+PnL for enter and zero for skip, compared per request with
+`bramo-v1-nowallets`. The paired 95% percentile interval uses 1,000 bootstrap
+resamples of 30-minute mint cohorts with seed 0. Each resample pools requests
+from the selected cohorts. Fewer than ten cohorts give descriptive results
+without an interval.
