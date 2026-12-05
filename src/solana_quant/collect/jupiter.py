@@ -18,6 +18,7 @@ _BASE_UNITS = re.compile(r"[0-9]+")
 
 @dataclass(frozen=True)
 class JupiterConfig(CollectionConfig):
+    _public_host = HOST
     allowed_hosts: tuple[str, ...] = (HOST,)
     max_requests_per_minute: int = 30
 

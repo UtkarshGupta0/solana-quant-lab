@@ -84,6 +84,7 @@ def test_pending_buy_reserves_cash_and_position_slot(tmp_path, block_reason):
     assert Decimal(after["reserved_cash"]) == 0
     assert Decimal(after["cash"]).quantize(Decimal("0.01")) == cash - 25
     assert summary["trades"] == 1
+    assert records[-1]["cash"] == summary["ending_cash"] == f"{cash - 25:.8f}"
 
 
 def test_pending_exit_keeps_holding_and_defers_cash_and_risk_update(tmp_path):
@@ -143,6 +144,9 @@ def test_drain_settles_buys_in_fill_order_and_releases_reservations(tmp_path, re
     assert (first["mint"], first["time"], first["execution"]["status"]) == ("A", _time(30), status)
     assert Decimal(first["cash"]).quantize(Decimal("0.01")) == cash_after
     assert Decimal(first["reserved_cash"]) == 25
+    if status != "PARTIAL":
+        assert first["execution"]["qty"] is None
+        assert first["execution"]["price"] is None
     assert (second["mint"], second["time"], second["execution"]["status"]) == ("B", _time(40), "FILLED")
     assert Decimal(second["reserved_cash"]) == 0
     assert Decimal(summary["ending_cash"]) == cash_after - 25

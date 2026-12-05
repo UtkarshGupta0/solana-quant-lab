@@ -89,6 +89,16 @@ def test_jupiter_get_has_only_quote_parameters_and_user_agent():
     ) == (200, QUOTE)
 
 
+def test_source_config_rejects_extra_host():
+    with pytest.raises(ValueError, match="allowed_hosts"):
+        JupiterConfig(allowed_hosts=("api.jup.ag", "example.test"))
+
+
+def test_source_config_accepts_mixed_case_public_host():
+    config = JupiterConfig(allowed_hosts=(" API.Jup.AG ",))
+    assert config.allowed_hosts == ("API.Jup.AG",)
+
+
 def test_jupiter_config_ceiling(cli_args, forbid_transport, capsys):
     config = JupiterConfig.load(CONFIG)
     assert config.allowed_hosts == ("api.jup.ag",)

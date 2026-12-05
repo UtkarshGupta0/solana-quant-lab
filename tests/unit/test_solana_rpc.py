@@ -167,6 +167,16 @@ def test_cli_posts_mints_with_shared_pacing_and_stop_rules(tmp_path, monkeypatch
     assert (receipt["requests"], receipt["retries"], receipt["snapshots"], receipt["errors"]) == (6, 1, 2, 4)
 
 
+def test_source_config_rejects_extra_host():
+    with pytest.raises(ValueError, match="allowed_hosts"):
+        SolanaRpcConfig(allowed_hosts=("api.mainnet.solana.com", "example.test"))
+
+
+def test_source_config_accepts_mixed_case_public_host():
+    config = SolanaRpcConfig(allowed_hosts=(" API.Mainnet.Solana.COM ",))
+    assert config.allowed_hosts == ("API.Mainnet.Solana.COM",)
+
+
 def test_public_rpc_config_and_limit(tmp_path):
     config = SolanaRpcConfig.load(CONFIG)
     assert config.allowed_hosts == ("api.mainnet.solana.com",)
