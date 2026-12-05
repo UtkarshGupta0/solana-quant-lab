@@ -117,6 +117,9 @@ def _append_json(file: TextIO, record: dict) -> None:
     file.write(json.dumps(record, allow_nan=False) + "\n")
 
 
+SequenceRequest = bytes | tuple[bytes, list[Event]]
+
+
 def collect[LookupT: MarketLookup](
     config: CollectionConfig,
     lookups: Sequence[LookupT],
@@ -128,9 +131,10 @@ def collect[LookupT: MarketLookup](
     source: str = SOURCE,
     endpoint: str | None = None,
     decoder: Callable[[LookupT, bytes, datetime], list[Event]] | None = None,
-    sequence: Callable[[LookupT], Generator[bytes, tuple[bytes, datetime], list[Event]]] | None = None,
+    sequence: Callable[[LookupT], Generator[SequenceRequest, tuple[bytes, datetime], list[Event]]] | None = None,
+    skipped_count: Callable[[], int] | None = None,
 ) -> dict:
-    """Poll lookups. A sequence yields POST bodies and returns events after its last response."""
+    """Poll lookups. After the initial POST, sequences can yield events with the next POST body."""
     if duration is not None:
         _validate_duration(duration)
     limit = min(config.max_duration_s, duration) if duration is not None else config.max_duration_s
@@ -157,11 +161,16 @@ def collect[LookupT: MarketLookup](
             ).to_canonical_json() + "\n")
             counts["errors"] += 1
 
+        def write_observations(observations: list[Event]) -> None:
+            for observation in observations:
+                events.write(observation.to_canonical_json() + "\n")
+            counts["snapshots"] += len(observations)
+
         for lookup in cycle(lookups):
             url = lookup.url
             method = getattr(lookup, "method", "GET")
             steps = sequence(lookup) if sequence is not None else None
-            request_body = next(steps) if steps is not None else getattr(lookup, "body", None)
+            request = next(steps) if steps is not None else getattr(lookup, "body", None)
             later_step = False
             pending_error = None
 
@@ -194,7 +203,7 @@ def collect[LookupT: MarketLookup](
                 try:
                     if method == "POST":
                         status, body = transport.request(
-                            method, url, timeout=deadline - now, body=request_body,
+                            method, url, timeout=deadline - now, body=request,
                             content_type="application/json",
                         )
                     else:
@@ -223,7 +232,7 @@ def collect[LookupT: MarketLookup](
                         try:
                             if steps is not None:
                                 try:
-                                    request_body = steps.send((body, received))
+                                    request = steps.send((body, received))
                                 except StopIteration as done:
                                     observations = done.value
                                 else:
@@ -231,6 +240,9 @@ def collect[LookupT: MarketLookup](
                                     retry = 0
                                     ready_at = clock.monotonic()
                                     pending_error = (received, "request or duration limit interrupted lookup")
+                                    if isinstance(request, tuple):
+                                        request, observations = request
+                                        write_observations(observations)
                                     continue
                             elif decoder is not None:
                                 observations = decoder(lookup, body, received)
@@ -241,9 +253,7 @@ def collect[LookupT: MarketLookup](
                         except (TypeError, ValueError, RecursionError) as error:
                             failure = f"invalid {source_label} response: {error}"
                         else:
-                            for observation in observations:
-                                events.write(observation.to_canonical_json() + "\n")
-                            counts["snapshots"] += len(observations)
+                            write_observations(observations)
                             pending_error = None
                             break
                     else:
@@ -280,6 +290,8 @@ def collect[LookupT: MarketLookup](
         "run_id": run_id, "schema_version": SCHEMA_VERSION, "started_time": started.isoformat(),
         "finished_time": clock.now().isoformat(), "stop_reason": reason, **counts,
     }
+    if skipped_count is not None:
+        receipt["skipped"] = skipped_count()
     if endpoint is not None:
         receipt["url"] = endpoint
     with (out / "runs.jsonl").open("a", encoding="utf-8") as runs:
