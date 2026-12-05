@@ -30,6 +30,8 @@ from solana_quant import __version__, screening, watcher
 from solana_quant.data import load_fixture, replay
 from solana_quant.decision import RulesBackend, admit, entry_request
 from solana_quant.decision.types import _ReplayEntryContext
+from solana_quant.evaluation.metrics import metrics
+from solana_quant.evaluation.reconcile import DECISION_LOG_SCHEMA_VERSION
 from solana_quant.evaluation.reporting import report_decimal
 from solana_quant.features import FieldValue, MarketState, MarketStateConfig
 from solana_quant.screening.engine import DERIVED_INPUTS
@@ -91,11 +93,15 @@ def _json(record: dict) -> str:
     return json.dumps(record, sort_keys=True, allow_nan=False) + "\n"
 
 
-def _execution_record(result: ExecutionResult) -> dict:
+def _execution_record(result: ExecutionResult, ledger: ReplayLedger) -> dict:
+    fill = ledger.last_fill if result.status in FILL_STATUSES else None
     return {
         "status": result.status,
         "reason": result.reason,
-        "fill_id": result.fill_id if result.status in FILL_STATUSES else None,
+        "fill_id": fill.fill_id if fill else None,
+        "fee": str(fill.fee) if fill else None,
+        "exact_qty": str(fill.qty) if fill else None,
+        "exact_price": str(fill.price) if fill else None,
         "eval_time": result.eval_time.isoformat(),
     }
 
@@ -127,6 +133,7 @@ def run_replay(
     max_slippage_pct: Decimal = DEFAULT_SLIPPAGE,
     max_age_seconds: int = DEFAULT_MAX_AGE_SECONDS,
     max_age: Mapping[str, timedelta] | None = None,
+    comparison_variant: dict | None = None,
 ) -> None:
     """Write a replay into a fresh set of output files.
 
@@ -161,6 +168,7 @@ def run_replay(
     events = list(replay(load_fixture(fixture)))
     market = MarketState(events, MarketStateConfig(ages))
     manifest = {
+        "decision_log_schema_version": DECISION_LOG_SCHEMA_VERSION,
         "fixture_sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
         "strategy_sha256": strategy_config.rule_version if strategy_config is not None else None,
         "exits_sha256": exit_config.rule_version,
@@ -175,6 +183,9 @@ def run_replay(
             "max_age_seconds": {field: age.total_seconds() for field, age in ages.items()},
         },
     }
+
+    if comparison_variant is not None:
+        manifest["comparison_variant"] = comparison_variant
 
     out.mkdir(parents=True, exist_ok=True)
     ledger_path = out / "ledger.sqlite"
@@ -191,6 +202,7 @@ def run_replay(
     holdings: dict[str, Holding] = {}
     realized_pnl = Decimal(0)
     trades = 0
+    fees_paid = Decimal(0)
 
     delayed = execution.latency > timedelta(0)
     # Replay events are ordered by known_time, and latency is constant.
@@ -213,14 +225,18 @@ def run_replay(
             }
 
         def apply_buy(mint: str, snapshot: watcher.WatchedPosition, result: ExecutionResult) -> None:
-            nonlocal trades
+            nonlocal trades, fees_paid
+            assert ledger.last_fill is not None
+            fees_paid = _add(fees_paid, ledger.last_fill.fee)
             holdings[mint] = Holding(snapshot, result.qty, watcher.WatcherState(market))
             trades += 1
 
         def apply_exit(
             mint: str, before: Position, result: ExecutionResult, reason: str, state: watcher.WatcherState
         ) -> None:
-            nonlocal trades, realized_pnl
+            nonlocal trades, realized_pnl, fees_paid
+            assert ledger.last_fill is not None
+            fees_paid = _add(fees_paid, ledger.last_fill.fee)
             trades += 1
             after = ledger.position(mint)
             delta = _subtract(after.realized_pnl, before.realized_pnl)
@@ -257,11 +273,12 @@ def run_replay(
             if order.side == "buy" and snapshot is None:
                 outcome = {
                     "status": "BLOCKED", "reason": "invalid_entry_snapshot", "fill_id": None,
+                    "fee": None, "exact_qty": None, "exact_price": None,
                     "eval_time": item.fill_time.isoformat(),
                 }
             else:
                 result = simulate(order, market, ledger, execution)
-                outcome = _execution_record(result)
+                outcome = _execution_record(result, ledger)
                 if result.status in FILL_STATUSES:
                     fill = ledger.last_fill
                     if snapshot is not None:
@@ -327,9 +344,12 @@ def run_replay(
                         elif order is not None:
                             assert snapshot is not None
                             result = simulate(order, market, ledger, execution)
-                            record["entry"] = _execution_record(result)
+                            record["entry"] = _execution_record(result, ledger)
                             if result.status in FILL_STATUSES:
                                 apply_buy(mint, snapshot, result)
+                if "entry" in record:
+                    record["entry"].setdefault("fill_id", None)
+                    record["entry"].setdefault("fee", None)
                 if delayed:
                     record.update(cash_state())
                 log.write(_json(record))
@@ -357,11 +377,11 @@ def run_replay(
                     item = PendingOrder(order, t + execution.latency, intent.reason, decision.state)
                     pending.append(item)
                     pending_exits.add(mint)
-                    record["execution"] = {"status": "PENDING", **item.timing()}
+                    record["execution"] = {"status": "PENDING", "fill_id": None, "fee": None, **item.timing()}
                     log.write(_json({**record, **cash_state()}))
                     break
                 result = simulate(order, market, ledger, execution)
-                log.write(_json({**record, "execution": _execution_record(result)}))
+                log.write(_json({**record, "execution": _execution_record(result, ledger)}))
                 if result.status in FILL_STATUSES:
                     apply_exit(mint, before, result, intent.reason, decision.state)
                     if mint not in holdings:
@@ -372,6 +392,7 @@ def run_replay(
 
         summary = {
             "trades": trades,
+            "fees_paid": report_decimal(fees_paid),
             "realized_pnl": report_decimal(realized_pnl),
             "ending_cash": report_decimal(ledger.cash),
             "open_positions": {
@@ -383,9 +404,14 @@ def run_replay(
             },
             "rejected_per_gate": dict(rejected),
         }
-        violations = ledger.reconcile()
-        if violations:
-            raise RuntimeError(f"replay ledger failed reconciliation: {violations}")
+
+        if comparison_variant is not None:
+            log.flush()
+            with decisions_path.open(encoding="utf-8") as decisions:
+                summary["metrics"] = {
+                    key: report_decimal(value) if isinstance(value, Decimal) else value
+                    for key, value in metrics(ledger, map(json.loads, decisions)).items()
+                }
 
     for path, record in ((summary_path, summary), (manifest_path, manifest)):
         with path.open("x", encoding="utf-8") as stream:

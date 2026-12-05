@@ -196,9 +196,9 @@ exists in `--out`, so use a new directory for each run.
 
 | File | Content |
 |---|---|
-| `decisions.jsonl` | one `screening` record per screen (per-gate outcome and reason) and one `exit_intent` record per exit |
-| `summary.json` | `trades`, `realized_pnl`, `ending_cash`, `open_positions`, `rejected_per_gate` |
-| `manifest.json` | sha256 of fixture, strategy and exits, package version, and all parameters |
+| `decisions.jsonl` | one `screening` record per screen (per-gate outcome and reason) one `exit_intent` record per exit intent, and `settlement` records for delayed orders |
+| `summary.json` | `trades`, `realized_pnl`, `ending_cash`, `fees_paid`, `open_positions`, `rejected_per_gate` |
+| `manifest.json` | sha256 of fixture, strategy and exits, package version, decision-log schema version, and all parameters |
 | `ledger.sqlite` | the simulated-fill ledger |
 
 ## 4. Compare
@@ -223,6 +223,24 @@ quant-lab compare \
 
 Outputs in `--out` (written by `src/solana_quant/evaluation/compare.py`): `comparison.json`, `comparison.md`, and
 one `run-NNN/` directory per run containing the replay artifacts above. `--out` must be a new directory.
+
+## Verify replay and comparison artifacts
+
+```sh
+quant-lab verify-run --run runs/replay-bramo-v1
+quant-lab verify-run --compare runs/compare-bramo-v1
+```
+
+The command prints JSON with `status` and a list of `violations`. It exits
+zero for `ok` and nonzero for `incomplete` (orders still pending) or
+`violations` (inconsistent or unreadable artifacts). Replay and compare run
+the same checks after writing their outputs and preserve those files when
+verification fails.
+
+Verification opens the ledger read-only and works from a read-only artifact
+directory. For WAL-mode ledgers, checkpoint the database, switch to DELETE
+journal mode, and close the writer before verifying. To verify an old replay
+with an implicit version 1 log, rerun it into a fresh directory.
 
 ## Graduates pilot
 
