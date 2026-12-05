@@ -19,6 +19,7 @@ from .fixtures import FixtureError, _decode_record, _replay_order
 
 _DEX_PAIR = ("dexscreener", "pair_snapshot")
 _RPC_MINT = ("solana_rpc", "mint_authority")
+_BUNDLE = ("pump_bundle", "bundle")
 _HOLDERS = ("helius_holders", "holder_snapshot")
 _USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 _MAX_PRICE_AGE = timedelta(seconds=60)
@@ -97,7 +98,32 @@ def _holder_fields(payload: dict) -> dict[str, float | None]:
             fields["creator_pct"] = None
             if payload["creator"] is not None and supply:
                 fields["creator_pct"] = float(Decimal(100 * int(payload["creator_amount"])) / Decimal(supply))
+        lp = payload.get("lp")
+        if lp is not None and (lp_supply := int(lp["lp_supply"])) > 0:
+            burned = lp_supply - int(lp["lp_mint_supply"])
+            fields["lp_locked_or_burned_pct"] = float(
+                Decimal(100 * min(lp_supply, max(0, burned))) / Decimal(lp_supply)
+            )
     return fields
+
+
+def _bundle_percentage(payload: dict, wallets: frozenset[str]) -> float | None:
+    supply = int(payload["supply"])
+    if not supply:
+        return None
+    accounts = payload["accounts"]
+    known = sum(
+        int(account["amount"]) for account in accounts
+        if account["exclusion"] is None and account["owner"] in wallets
+    )
+    if not payload["complete_list"]:
+        missing = wallets.difference(account["owner"] for account in accounts)
+        if missing and not accounts:
+            return None
+        known += len(missing) * min((int(account["amount"]) for account in accounts), default=0)
+    with localcontext() as context:
+        context.prec = 50
+        return float(Decimal(100 * known) / Decimal(supply))
 
 
 def _positive_price(value: object) -> Decimal | None:
@@ -180,13 +206,18 @@ def _pool_rank(event: Event) -> tuple:
 def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
     """Atomically replace out and count written outputs and skipped inputs by source and kind."""
     selected: dict[tuple[str, datetime], Event] = {}
-    enrichment_snapshots: list[tuple[Event, object]] = []
+    enrichment_snapshots: list[tuple[Event, dict | None]] = []
+    bundles: dict[str, list[tuple[datetime, frozenset[str]]]] = defaultdict(list)
     curve_prices: CurvePrices = defaultdict(list)
     skipped: Counts = Counter()
     for path in paths:
         for event, group, raw_payload in _read_events(path):
             if group in (_RPC_MINT, _HOLDERS):
-                enrichment_snapshots.append((event, raw_payload.get("curve") if group == _HOLDERS else None))
+                enrichment_snapshots.append((event, raw_payload if group == _HOLDERS else None))
+                continue
+            if group == _BUNDLE:
+                if raw_payload.get("complete") is True:
+                    bundles[event.mint].append((event.known_time, frozenset(raw_payload["wallets"])))
                 continue
             if group != _DEX_PAIR:
                 skipped[group] += 1
@@ -209,6 +240,9 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
     for observations in curve_prices.values():
         observations.sort()
 
+    for observations in bundles.values():
+        observations.sort(key=lambda observation: observation[0])
+
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=out.parent, delete=False) as stream:
@@ -216,13 +250,22 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
             # Sorting alone preserves every availability time even when event identities repeat.
             snapshots = chain(((event, None) for event in selected.values()), enrichment_snapshots)
             dex_liquidity_mints = set()
-            for event, curve in sorted(snapshots, key=lambda snapshot: _replay_order(snapshot[0])):
+            for event, holder in sorted(snapshots, key=lambda snapshot: _replay_order(snapshot[0])):
                 if event.source == _DEX_PAIR[0] and "liquidity_usd" in event.payload:
                     dex_liquidity_mints.add(event.mint)
-                if curve is not None and event.mint not in dex_liquidity_mints:
-                    liquidity = _curve_liquidity(event, curve, curve_prices)
-                    if liquidity is not None:
-                        event = replace(event, payload={**event.payload, "liquidity_usd": liquidity})
+                if holder is not None:
+                    fields = dict(event.payload)
+                    if event.mint not in dex_liquidity_mints:
+                        liquidity = _curve_liquidity(event, holder.get("curve"), curve_prices)
+                        if liquidity is not None:
+                            fields["liquidity_usd"] = liquidity
+                    history = bundles.get(event.mint, [])
+                    index = bisect_right(history, event.known_time, key=lambda observation: observation[0])
+                    if index:
+                        percentage = _bundle_percentage(holder, history[index - 1][1])
+                        if percentage is not None:
+                            fields["insider_bundle_pct"] = percentage
+                    event = replace(event, payload=fields)
                 stream.write(event.to_canonical_json() + "\n")
         temporary.replace(out)
         temporary = None

@@ -160,12 +160,15 @@ def holder_snapshot(
     accounts = []
     creators = set()
     curve_owners = []
+    pool_owners = []
     for entry, owner in zip(entries, owners, strict=True):
         address = entry["address"]
         program, data = owner_accounts[owner]
         exclusion = _exclusion(program, data, lookup.mint, address)
         if exclusion == "pump_bonding_curve":
             curve_owners.append(owner)
+        if exclusion == "pumpswap_pool":
+            pool_owners.append(owner)
         if exclusion is not None:
             offset = _CREATOR_OFFSETS[exclusion]
             if len(data) >= offset + 32:
@@ -186,11 +189,30 @@ def holder_snapshot(
         body, received = yield _request("getTokenAccountsByOwner", [creator, {"mint": lookup.mint}], "jsonParsed")
         creator_amount = _creator_balance(body, lookup.mint, creator)
 
+    lp = None
+    if len(pool_owners) == 1:
+        pool, = pool_owners
+        data = owner_accounts[pool][1]
+        if len(data) >= 211:
+            lp_mint = _base58(data[107:139])
+            body, received = yield json.dumps({
+                "jsonrpc": "2.0", "id": 1, "method": "getTokenSupply",
+                "params": [lp_mint, {"commitment": "finalized"}],
+            }).encode()
+            match _value(body):
+                case {"amount": str(amount)} if re.fullmatch(r"[0-9]+", amount):
+                    lp = {
+                        "pool": pool, "lp_mint": lp_mint, "lp_mint_supply": amount,
+                        "lp_supply": str(struct.unpack_from("<Q", data, 203)[0]),
+                    }
+                case _:
+                    raise ValueError("expected a digit-string LP mint supply")
+
     return [Event(
         source=SOURCE, kind="holder_snapshot", mint=lookup.mint, pool=lookup.pool,
         event_time=received, known_time=received, schema_version=SCHEMA_VERSION,
         payload={
             "supply": supply, "decimals": decimals, "complete_list": len(accounts) < 20, "accounts": accounts,
-            "creator": creator, "creator_amount": creator_amount, "curve": curve,
+            "creator": creator, "creator_amount": creator_amount, "curve": curve, "lp": lp,
         },
     )]
