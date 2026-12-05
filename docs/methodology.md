@@ -51,6 +51,8 @@ At present the code offers `replay` and `compare`. `compare` runs
 strategies, single-gate ablations and a cash baseline over a grid of fee
 and latency settings for sensitivity analysis
 ([compare.py](../src/solana_quant/evaluation/compare.py)). The code has no
-chronological split and no held-out guard. None of the four rules above
-is enforced by code. Each is followed by procedure, and anyone writing up
-a result is responsible for following them.
+chronological split and no held-out guard. Rule 1 is partly built in:
+every simulated fill pays the configured `fee_pct` and price impact, but
+`fee_pct` may be set to 0. Rules 2-4 are not enforced by code. They are
+followed by procedure, and anyone writing up a result is responsible for
+following them.
