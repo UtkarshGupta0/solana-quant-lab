@@ -1,0 +1,23 @@
+# December 2026 graduates pilot plan
+
+The paper-only universe is all observed Pump migrations plus a 1-in-100 sample of observed launches,
+selected by SHA-256 of the transaction signature modulo 100. Collection limits and availability constrain
+which events are observed. Track each mint for 7,200 seconds after a qualifying event.
+
+Run `configs/pilot/graduates-2026-12.toml` for up to 7,200 seconds of round admission in 300-second
+rounds, subject to the 35,000 estimated Helius credit budget. One request, including each retry, counts
+as one estimated credit for feed, holders, and bundles. Record actual receipt totals and the stop reason.
+DexScreener requests do not use Helius credits.
+
+Replay all five strategy configs from `configs/strategies/` on the same collected fixture.
+
+- `bramo-v1.toml`
+- `bramo-v1-nowallets.toml`
+- `bramo-v1-creator25.toml`
+- `st1ne-v1.toml`
+- `st1ne-v1-strict.toml`
+
+Use the same paper execution assumptions for every variant. Start with 1,000 cash units and use a 0.3%
+fee per fill, a 1% pool cap, and a 5% maximum slippage threshold. Report collection coverage, missing
+evidence and abstentions, trades, and PnL for every variant, including zero-trade and negative results.
+Report the outcome even if the pilot stops early or coverage is insufficient to compare strategies.

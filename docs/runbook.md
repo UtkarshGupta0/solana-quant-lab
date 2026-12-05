@@ -209,3 +209,32 @@ quant-lab compare \
 
 Outputs in `--out` (written by `src/solana_quant/evaluation/compare.py`): `comparison.json`, `comparison.md`, and
 one `run-NNN/` directory per run containing the replay artifacts above. `--out` must be a new directory.
+
+## Graduates pilot
+
+Set `SOLANA_RPC_API_KEY` in the environment and run from the repository root. Use a fresh output directory for
+each independent pilot.
+
+```sh
+quant-lab pilot --config configs/pilot/graduates-2026-12.toml \
+  --out runs/graduates-2026-12
+```
+
+Collector config paths are relative to the pilot TOML. Each round snapshots the sorted mints from recent
+Pump launch and migration events in `tokens/round-N.txt`. The feed runs in parallel with DexScreener, holders,
+and bundle collection. Token collectors start only when they have work. Bundle collection uses the subset
+without a previously observed bundle event.
+
+Before admitting a round, add the cumulative `requests` from the feed, holders, and bundle run receipts to
+the largest increase in that total during a completed round of this invocation. The estimate starts at
+zero. The pilot stops if this sum exceeds the configured budget. DexScreener is excluded. Each counted RPC
+request represents one estimated Helius credit, including retries. This admission rule can overshoot if a
+round costs more than estimated. A terminated collector may also have issued requests before it could
+write a receipt. Check provider usage for billed credits.
+
+Press Ctrl+C or send SIGTERM to the pilot process to stop it. The driver terminates and reaps active
+collectors, then appends an `interrupted` receipt. Round records and the final stop reason and config hash
+are in `pilot.jsonl`. Child exit codes are recorded there. The CLI exits with status 130 on interruption
+and 1 when a collector fails on two consecutive attempts. Skipping a collector preserves its failure
+streak, and a successful attempt clears it. The duration is checked before each round, so an admitted
+round can finish after the pilot deadline.
