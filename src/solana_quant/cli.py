@@ -18,6 +18,7 @@ from solana_quant.evaluation.replay_runner import (
     DEFAULT_SLIPPAGE,
     run_replay,
 )
+from solana_quant.pilot import PilotConfig, run_pilot
 from solana_quant.simulator.execution import ExecutionParams
 
 
@@ -98,6 +99,9 @@ def main(argv: list[str] | None = None) -> int:
     collection.add_argument("--out", required=True, type=Path, help="directory for append-only JSONL outputs")
     collection.add_argument("--duration", type=float, metavar="S", help="shorten the configured run to S seconds")
     collection.add_argument("--dry-run", action="store_true", help="print the polling order without making requests")
+    pilot = commands.add_parser("pilot", help="run a round-based research collection pilot")
+    pilot.add_argument("--config", required=True, type=Path, help="pilot TOML settings")
+    pilot.add_argument("--out", required=True, type=Path, help="directory for pilot outputs")
     args = parser.parse_args(argv)
     if args.command == "prepare-data":
         try:
@@ -132,6 +136,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (ValueError, OSError, OverflowError) as error:
             compare.error(str(error))
+    elif args.command == "pilot":
+        try:
+            reason = run_pilot(PilotConfig.load(args.config), args.out)
+        except (ValueError, OSError) as error:
+            pilot.error(str(error))
+        return {"collector_failed": 1, "interrupted": 130}.get(reason, 0)
     elif args.command == "collect":
         try:
             out = args.out
