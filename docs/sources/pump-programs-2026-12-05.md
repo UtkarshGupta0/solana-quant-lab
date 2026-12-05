@@ -22,3 +22,8 @@ Source: official repository pump-fun/pump-public-docs at commit e244b35ba70864c0
   account for the mint; its owner `6f4bPVZ2sFXio4kox99y23oxhbLYhuJbxpkqFBu7LKxc` is a 207-byte account owned by the
   pump program, i.e. the bonding curve.
 - Not verified here: Raydium or other AMM pools and lockers. Whether `creator` can change after creation is unverified.
+- Live check of the `BondingCurve.creator` offset (2026-12-05): for mint
+  `JDcTgkyPgrdDbJkAhoM2Hw1Z5mwSAuDPh4NgJnUjpump`, `helius_holders` decoded creator
+  `Cm19SGBFQQ21A1N8ZHH7YQTPNBNCKv3Ed4easotYZ6hv`. The mint's oldest transaction (found by paging
+  `getSignaturesForAddress`) invokes the pump program and is paid and signed by that same address together with the
+  mint keypair. Three other pilot mints had more than 6000 signatures, so their creation transactions were not reached.
