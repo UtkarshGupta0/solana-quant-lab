@@ -66,11 +66,11 @@ def test_pending_buy_reserves_cash_and_position_slot(tmp_path, block_reason):
 
     a, before, settlement, after = records
     assert a["entry"] == {
-        "status": "PENDING", "order_id": settlement["order_id"],
+        "status": "PENDING", "fill_id": None, "fee": None, "order_id": settlement["order_id"],
         "decision_time": _time(0), "fill_time": _time(30),
     }
     assert (before["mint"], before["time"]) == ("B", _time(10))
-    assert before["entry"] == {"status": "BLOCKED", "reason": block_reason}
+    assert before["entry"] == {"status": "BLOCKED", "reason": block_reason, "fill_id": None, "fee": None}
     assert Decimal(before["cash"]) == cash
     assert Decimal(before["available_cash"]) == cash - 25
     assert Decimal(before["reserved_cash"]) == 25
@@ -103,7 +103,7 @@ def test_pending_exit_keeps_holding_and_defers_cash_and_risk_update(tmp_path):
     buy, bought, exit_order, before, sold, after, bought_b = records
     assert buy["mint"] == bought["mint"] == exit_order["mint"] == "A"
     assert exit_order["execution"] == {
-        "status": "PENDING", "order_id": sold["order_id"],
+        "status": "PENDING", "fill_id": None, "fee": None, "order_id": sold["order_id"],
         "decision_time": _time(40), "fill_time": _time(70),
     }
     assert before["mint"] == "B"
@@ -116,7 +116,9 @@ def test_pending_exit_keeps_holding_and_defers_cash_and_risk_update(tmp_path):
     assert Decimal(sold["cash"]) > Decimal(before["cash"])
     assert Decimal(sold["realized_pnl"]) < -1
     assert after["mint"] == "C"
-    assert after["entry"] == {"status": "BLOCKED", "reason": "daily_risk_guard"}
+    assert after["entry"] == {
+        "status": "BLOCKED", "reason": "daily_risk_guard", "fill_id": None, "fee": None,
+    }
     assert after["open_positions"] == []
     assert (bought_b["type"], bought_b["mint"], bought_b["time"]) == ("settlement", "B", _time(80))
     assert summary["trades"] == 3

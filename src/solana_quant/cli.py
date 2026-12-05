@@ -1,6 +1,7 @@
 """quant-lab command line entry point."""
 
 import argparse
+import json
 import os
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
@@ -12,6 +13,7 @@ from solana_quant.collect.collector import CollectionConfig, SystemClock, collec
 from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
 from solana_quant.evaluation.decisions import run_evaluation
+from solana_quant.evaluation.reconcile import verify_comparison, verify_run
 from solana_quant.evaluation.replay_runner import (
     DEFAULT_CASH,
     DEFAULT_EXECUTION,
@@ -66,6 +68,10 @@ def main(argv: list[str] | None = None) -> int:
         "--max-age-seconds", type=int, default=DEFAULT_MAX_AGE_SECONDS,
         help="maximum age applied to each market field used in replay",
     )
+    verify = commands.add_parser("verify-run", help="reconcile existing replay or compare artifacts")
+    target = verify.add_mutually_exclusive_group(required=True)
+    target.add_argument("--run", type=Path)
+    target.add_argument("--compare", type=Path)
     compare = commands.add_parser(
         "compare", help="compare strategies on a synthetic fixture",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -122,6 +128,10 @@ def main(argv: list[str] | None = None) -> int:
         for label, counts in (("written", written), ("skipped", skipped)):
             for (source, kind), count in sorted(counts.items()):
                 print(f"{label} {source} {kind}: {count}")
+    elif args.command == "verify-run":
+        result = verify_run(args.run) if args.run is not None else verify_comparison(args.compare)
+        print(json.dumps(result))
+        return int(result["status"] != "ok")
     elif args.command == "replay":
         try:
             run_replay(
@@ -135,6 +145,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (ValueError, OSError, OverflowError) as error:
             replay.error(str(error))
+        result = verify_run(args.out)
+        if result["status"] != "ok":
+            print(json.dumps(result))
+            return 1
     elif args.command == "compare":
         try:
             run_comparison(
@@ -147,6 +161,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (ValueError, OSError, OverflowError) as error:
             compare.error(str(error))
+        result = verify_comparison(args.out)
+        if result["status"] != "ok":
+            print(json.dumps(result))
+            return 1
     elif args.command == "evaluate-decisions":
         if args.enable_jev != (args.jev_max_calls is not None):
             evaluate.error("--enable-jev and --jev-max-calls are required together")

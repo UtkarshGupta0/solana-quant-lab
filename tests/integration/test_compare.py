@@ -69,3 +69,39 @@ def test_fee_and_latency_sweep(tmp_path):
         low, high = [row for row in rows if row["kind"] == "strategy" and row["latency_s"] == latency]
         assert low["metrics"]["trade_count"] == high["metrics"]["trade_count"] == 1
         assert Decimal(high["realized_pnl"]) < Decimal(low["realized_pnl"])
+
+
+def test_verify_compare_checks_child_summary_and_manifest(tmp_path, capsys):
+    _compare(tmp_path)
+    assert main(["verify-run", "--compare", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"status": "ok", "violations": []}
+    path = tmp_path / "comparison.json"
+    report = json.loads(path.read_text())
+    report["rows"][0]["fee_pct"] = "0.99"
+    report["rows"][0]["metrics"]["trade_count"] = 123
+    path.write_text(json.dumps(report))
+    assert main(["verify-run", "--compare", str(tmp_path)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "violations"
+    assert any("row 1 fee_pct" in error for error in result["violations"])
+    assert any("row 1 metrics" in error for error in result["violations"])
+
+
+def test_automatic_compare_verification_after_writing(monkeypatch, tmp_path, capsys):
+    from solana_quant.evaluation.compare import run_comparison
+
+    def corrupt(*args, **kwargs):
+        run_comparison(*args, **kwargs)
+        path = tmp_path / "comparison.json"
+        report = json.loads(path.read_text())
+        report["rows"][0]["ending_cash"] = "999999.00000000"
+        path.write_text(json.dumps(report))
+
+    monkeypatch.setattr("solana_quant.cli.run_comparison", corrupt)
+    assert main([
+        "compare", "--fixture", str(ROOT / "tests/fixtures/replay/screening.jsonl"),
+        "--exits", str(CONFIGS / "bramo-v1-exits.toml"), "--out", str(tmp_path),
+        "--strategy", str(CONFIGS / "bramo-v1.toml"),
+    ]) == 1
+    assert (tmp_path / "comparison.md").is_file()
+    assert json.loads(capsys.readouterr().out)["status"] == "violations"

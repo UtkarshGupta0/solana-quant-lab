@@ -84,6 +84,25 @@ collected DexScreener data, `prepare-data` derives `reserve_quote` as
 `liquidity.usd - liquidity.base * priceUsd`. This is an approximation, not
 an observed pool reserve ([prepare.py](../src/solana_quant/data/prepare.py)).
 
+## Replay reconciliation
+
+Replay verification joins each filled entry, immediate exit, and delayed
+settlement to one ledger fill by its identifier. It checks the side, mint,
+exact quantity, price and fee, and requires each ledger fill to appear once
+in the log. Outcomes without a fill carry null fill identifiers and fees.
+Verification reports a run as incomplete when orders remain unsettled and
+the artifacts pass the other checks.
+
+The verifier reads the ledger in one read transaction and recomputes cash,
+quantities, fees, fee-inclusive cost basis and realized PnL in fill order.
+It checks for negative cash or quantity, reconciles the ledger balances and
+positions, and checks the summary including residual holdings. Display
+values use eight decimal places with half-even rounding through
+`report_decimal`. Comparison verification also reconciles each child and
+checks the row against the child's summary and manifest. The
+[`verify-run` commands](runbook.md#verify-replay-and-comparison-artifacts)
+can repeat these checks on saved outputs.
+
 ## Evaluation rules
 
 The project brief ([brief.md](brief.md), section 8) sets four rules:
