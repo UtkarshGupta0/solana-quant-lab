@@ -200,11 +200,11 @@ def run_replay(
     ):
         def cash_state() -> dict:
             return {
-                "cash": str(ledger.cash),
-                "reserved_cash": str(reserved),
-                "available_cash": str(_subtract(ledger.cash, reserved)),
+                "cash": report_decimal(ledger.cash),
+                "reserved_cash": report_decimal(reserved),
+                "available_cash": report_decimal(_subtract(ledger.cash, reserved)),
                 "open_positions": sorted(holdings),
-                "realized_pnl": str(realized_pnl),
+                "realized_pnl": report_decimal(realized_pnl),
             }
 
         def apply_buy(mint: str, snapshot: watcher.WatchedPosition, result: ExecutionResult) -> None:
@@ -268,8 +268,8 @@ def run_replay(
                 "type": "settlement", "mint": mint, "side": order.side,
                 "time": item.fill_time.isoformat(), **item.timing(),
                 "execution": {
-                    **outcome, "qty": str(fill.qty) if fill else None,
-                    "price": str(fill.price) if fill else None,
+                    **outcome, "qty": report_decimal(fill.qty) if fill else None,
+                    "price": report_decimal(fill.price) if fill else None,
                 },
                 **cash_state(),
             }))

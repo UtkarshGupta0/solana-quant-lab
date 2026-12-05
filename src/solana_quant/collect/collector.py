@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import cycle
 from pathlib import Path
-from typing import Protocol, TextIO
+from typing import ClassVar, Protocol, TextIO
 from unicodedata import category
 from uuid import uuid4
 
@@ -23,7 +23,8 @@ from solana_quant.data.events import Event
 
 @dataclass(frozen=True)
 class CollectionConfig:
-    allowed_hosts: tuple[str, ...] = ("api.dexscreener.com",)
+    _public_host: ClassVar[str] = "api.dexscreener.com"
+    allowed_hosts: tuple[str, ...] = (_public_host,)
     max_requests_per_minute: int = 20
     max_requests: int = 100
     max_duration_s: float = 300
@@ -35,7 +36,10 @@ class CollectionConfig:
             not isinstance(host, str) or not host.strip() for host in self.allowed_hosts
         ):
             raise ValueError("allowed_hosts must be an array of host names")
-        object.__setattr__(self, "allowed_hosts", tuple(self.allowed_hosts))
+        hosts = tuple(host.strip() for host in self.allowed_hosts)
+        if any(host.lower() != self._public_host for host in hosts):
+            raise ValueError(f"allowed_hosts may contain only {self._public_host}")
+        object.__setattr__(self, "allowed_hosts", hosts)
         for name in ("max_requests_per_minute", "max_requests"):
             value = getattr(self, name)
             if type(value) is not int or value < 1:
