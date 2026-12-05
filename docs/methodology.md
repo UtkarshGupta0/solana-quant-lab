@@ -23,6 +23,10 @@ code for details and does not repeat parameter values or output formats.
   when every gate passes. So an abstaining gate rejects the candidate
   ([engine.py](../src/solana_quant/screening/engine.py)).
 
+An active bonding curve's `liquidity_usd` counts only its real quote-side reserves.
+DexScreener AMM liquidity counts both sides, making the figures unsuitable for direct
+comparison. The same liquidity threshold therefore makes the gate stricter for curve coins.
+
 ## Cost model
 
 Orders are simulated against a constant-product pool built from the

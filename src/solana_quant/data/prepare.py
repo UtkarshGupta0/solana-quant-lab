@@ -1,13 +1,18 @@
 """Convert recorded market, mint-authority and holder observations to offline replay snapshots."""
 
-from collections import Counter
+import re
+from bisect import bisect_right
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
-from datetime import datetime
-from decimal import Decimal, localcontext
+from dataclasses import replace
+from datetime import datetime, timedelta
+from decimal import Decimal, DecimalException, localcontext
 from itertools import chain
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+
+from solana_quant.collect import WRAPPED_SOL_MINT
 
 from .events import Event
 from .fixtures import FixtureError, _decode_record, _replay_order
@@ -15,6 +20,9 @@ from .fixtures import FixtureError, _decode_record, _replay_order
 _DEX_PAIR = ("dexscreener", "pair_snapshot")
 _RPC_MINT = ("solana_rpc", "mint_authority")
 _HOLDERS = ("helius_holders", "holder_snapshot")
+_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+_MAX_PRICE_AGE = timedelta(seconds=60)
+_DECIMAL_PRICE = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _AUTHORITY_FLAGS = ("mint_authority_revoked", "freeze_authority_revoked")
 _FIELDS = {
     "liquidity_usd": ("liquidity", "usd"),
@@ -26,6 +34,8 @@ _FIELDS = {
     "reserve_token": ("liquidity", "base"),
 }
 Counts = Counter[tuple[str, str]]
+PriceObservation = tuple[tuple[datetime, datetime, tuple[bool, int], str], Decimal, Decimal]
+CurvePrices = dict[tuple[str, str], list[PriceObservation]]
 
 
 def _number(value: object, *, allow_string: bool = False) -> int | float | None:
@@ -90,7 +100,48 @@ def _holder_fields(payload: dict) -> dict[str, float | None]:
     return fields
 
 
-def _read_events(path: Path) -> Iterator[tuple[Event, tuple[str, str]]]:
+def _positive_price(value: object) -> Decimal | None:
+    if type(value) in (int, float):
+        value = str(value)
+    if isinstance(value, str) and _DECIMAL_PRICE.fullmatch(value):
+        try:
+            price = Decimal(value)
+            if price.is_finite() and price > 0:
+                return price
+        except DecimalException:
+            pass
+    return None
+
+
+def _curve_liquidity(event: Event, curve: object, prices: CurvePrices) -> float | None:
+    match curve:
+        case {"address": str(address), "complete": False, "quote_mint": str(mint),
+              "real_quote_reserves": str(reserves)} if re.fullmatch(r"[0-9]{1,20}", reserves):
+            pass
+        case _:
+            return None
+    if mint == _USDC_MINT:
+        return float(Decimal(reserves) / Decimal(10**6))
+    if mint != WRAPPED_SOL_MINT:
+        return None
+    observations = prices.get((event.mint, address), [])
+    index = bisect_right(observations, event.known_time, key=lambda price: price[0][0])
+    if not index:
+        return None
+    order, usd, native = observations[index - 1]
+    if event.known_time - order[0] > _MAX_PRICE_AGE:
+        return None
+    try:
+        with localcontext() as context:
+            # Keep reserve scaling and the price conversion in Decimal.
+            context.prec = 50
+            liquidity = float(Decimal(reserves).scaleb(-9) * usd / native)
+    except DecimalException:
+        return None
+    return liquidity if isfinite(liquidity) else None
+
+
+def _read_events(path: Path) -> Iterator[tuple[Event, tuple[str, str], dict]]:
     with path.open("rb") as stream:
         for line_number, raw_line in enumerate(stream, start=1):
             try:
@@ -117,7 +168,7 @@ def _read_events(path: Path) -> Iterator[tuple[Event, tuple[str, str]]]:
                 event = Event(**record)
             except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as error:
                 raise FixtureError(f"{path}, line {line_number}: {error}") from error
-            yield event, group
+            yield event, group, payload
 
 
 def _pool_rank(event: Event) -> tuple:
@@ -129,16 +180,23 @@ def _pool_rank(event: Event) -> tuple:
 def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
     """Atomically replace out and count written outputs and skipped inputs by source and kind."""
     selected: dict[tuple[str, datetime], Event] = {}
-    enrichment_snapshots: list[Event] = []
+    enrichment_snapshots: list[tuple[Event, object]] = []
+    curve_prices: CurvePrices = defaultdict(list)
     skipped: Counts = Counter()
     for path in paths:
-        for event, group in _read_events(path):
+        for event, group, raw_payload in _read_events(path):
             if group in (_RPC_MINT, _HOLDERS):
-                enrichment_snapshots.append(event)
+                enrichment_snapshots.append((event, raw_payload.get("curve") if group == _HOLDERS else None))
                 continue
             if group != _DEX_PAIR:
                 skipped[group] += 1
                 continue
+            # Index matching prices before pool selection can discard them.
+            if event.pool is not None and _get(raw_payload, ("quoteToken", "address")) == WRAPPED_SOL_MINT:
+                usd = _positive_price(raw_payload.get("priceUsd"))
+                native = _positive_price(raw_payload.get("priceNative"))
+                if usd is not None and native is not None:
+                    curve_prices[event.mint, event.pool].append((_replay_order(event), usd, native))
             key = event.mint, event.known_time
             previous = selected.get(key)
             if previous is None:
@@ -148,12 +206,23 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
                 if _pool_rank(event) < _pool_rank(previous):
                     selected[key] = event
 
+    for observations in curve_prices.values():
+        observations.sort()
+
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=out.parent, delete=False) as stream:
             temporary = Path(stream.name)
             # Sorting alone preserves every availability time even when event identities repeat.
-            for event in sorted(chain(selected.values(), enrichment_snapshots), key=_replay_order):
+            snapshots = chain(((event, None) for event in selected.values()), enrichment_snapshots)
+            dex_liquidity_mints = set()
+            for event, curve in sorted(snapshots, key=lambda snapshot: _replay_order(snapshot[0])):
+                if event.source == _DEX_PAIR[0] and "liquidity_usd" in event.payload:
+                    dex_liquidity_mints.add(event.mint)
+                if curve is not None and event.mint not in dex_liquidity_mints:
+                    liquidity = _curve_liquidity(event, curve, curve_prices)
+                    if liquidity is not None:
+                        event = replace(event, payload={**event.payload, "liquidity_usd": liquidity})
                 stream.write(event.to_canonical_json() + "\n")
         temporary.replace(out)
         temporary = None
@@ -161,5 +230,5 @@ def prepare_data(paths: Iterable[Path], out: Path) -> tuple[Counts, Counts]:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     written: Counts = Counter({("dexscreener", "snapshot"): len(selected)})
-    written.update((event.source, event.kind) for event in enrichment_snapshots)
+    written.update((event.source, event.kind) for event, _ in enrichment_snapshots)
     return written, skipped

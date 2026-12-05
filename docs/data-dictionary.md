@@ -9,6 +9,8 @@ Keys are copied from the DexScreener pair object, with null values dropped; a ke
 | field | JSON type | meaning | produced by (file) |
 | --- | --- | --- | --- |
 | `priceUsd` | as received (string from DexScreener) | Pair price in USD | `src/solana_quant/collect/dexscreener.py` |
+| `priceNative` | string, as received | Price of one base token in quote-token units | `src/solana_quant/collect/dexscreener.py` |
+| `quoteToken.address` | string | Quote-token mint address | `src/solana_quant/collect/dexscreener.py` |
 | `volume` | object, as received | Traded volume by window (e.g. `m5`, `h1`) | `src/solana_quant/collect/dexscreener.py` |
 | `txns` | object, as received | Buy and sell counts by window (e.g. `m5.buys`, `m5.sells`) | `src/solana_quant/collect/dexscreener.py` |
 | `pairCreatedAt` | number, as received | Pair creation time in Unix milliseconds | `src/solana_quant/collect/dexscreener.py` |
@@ -75,6 +77,14 @@ owner remain separate entries.
 | `accounts[].exclusion` | string or null | Verified `pump_bonding_curve` or `pumpswap_pool`, otherwise null |
 | `creator` | string or null | Coin creator pubkey decoded from excluded owner accounts. Null when no field can be decoded, decoded pubkeys disagree, or the only pubkey is all zeros |
 | `creator_amount` | string (decimal digits) or null | Sum of the creator's finalized token account balances for this mint in base units. Zero for an empty account list and null when `creator` is null |
+| `curve` | object or null | Decoded owner account when exactly one token account is excluded as `pump_bonding_curve` and owner data contains at least 49 bytes |
+| `curve.address` | string | Bonding-curve owner address |
+| `curve.virtual_token_reserves` | string (decimal digits) | Virtual base-token reserves in base units, little-endian u64 at byte 8 |
+| `curve.virtual_quote_reserves` | string (decimal digits) | Virtual quote reserves in base units, little-endian u64 at byte 16 |
+| `curve.real_token_reserves` | string (decimal digits) | Real base-token reserves in base units, little-endian u64 at byte 24 |
+| `curve.real_quote_reserves` | string (decimal digits) | Real quote reserves in base units, little-endian u64 at byte 32 |
+| `curve.complete` | boolean | Completion flag at byte 48 |
+| `curve.quote_mint` | string | Base58 pubkey from bytes 83 through 114. Missing, truncated, or all-zero pubkeys default to wrapped SOL (`So11111111111111111111111111111111111111112`) |
 
 Prepare-data computes `top10_pct = 100 × (sum of the 10 largest non-excluded amounts) / total mint supply`.
 Unverified pools, lockers, and absent owner accounts count as holders. A complete list can contribute
@@ -84,6 +94,15 @@ sets the replay field to null so the gate abstains, even if an earlier snapshot 
 Prepare-data computes `creator_pct = 100 × creator_amount / supply`. Zero supply or a null
 creator clears the replay field to null so the gate abstains. Older snapshots without both
 creator fields omit `creator_pct` from their replay update.
+
+For an incomplete curve with USDC quote mint (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`),
+prepare-data computes `liquidity_usd = real_quote_reserves / 10^6`. For wrapped SOL it computes
+`liquidity_usd = real_quote_reserves / 10^9 × (priceUsd / priceNative)` using the latest
+DexScreener pair snapshot for the same base mint, with `pool` equal to `curve.address`, wrapped SOL
+as the quote mint, and both prices finite and positive. Its `known_time` must be at or before
+the holder snapshot's `known_time`, within 60 seconds inclusive. The arithmetic uses Decimal
+until conversion to a JSON number. Holder snapshots omit this field when the calculation is
+unavailable or a DexScreener liquidity value already exists in replay order.
 
 ## `collection_error` (any source)
 
@@ -99,7 +118,7 @@ Produced by `src/solana_quant/data/prepare.py` from DexScreener `pair_snapshot`,
 
 | field | JSON type | meaning | input path | produced by (file) |
 | --- | --- | --- | --- | --- |
-| `liquidity_usd` | number | Pool liquidity in USD | `liquidity_usd <- liquidity.usd` | `src/solana_quant/data/prepare.py` |
+| `liquidity_usd` | number | USD liquidity for the pool or the active curve | DexScreener `liquidity.usd` or the holder curve formula above | `src/solana_quant/data/prepare.py` |
 | `vol_5m` | number | 5-minute volume | `vol_5m <- volume.m5` | `src/solana_quant/data/prepare.py` |
 | `vol_1h` | number | 1-hour volume | `vol_1h <- volume.h1` | `src/solana_quant/data/prepare.py` |
 | `buys_5m` | number | 5-minute buy count | `buys_5m <- txns.m5.buys` | `src/solana_quant/data/prepare.py` |
