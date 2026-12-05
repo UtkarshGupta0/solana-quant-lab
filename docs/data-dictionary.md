@@ -188,6 +188,8 @@ Produced by `src/solana_quant/data/prepare.py` from DexScreener `pair_snapshot`,
 | `creator_pct` | number or null | Share of total supply held by the coin creator | `holder_snapshot` formula above | `src/solana_quant/data/prepare.py` |
 | `lp_locked_or_burned_pct` | number, optional | Conservative burn share | `clamp(100 * (lp_supply - lp_mint_supply) / lp_supply, 0, 100)` for positive pool LP supply | `src/solana_quant/data/prepare.py` |
 | `insider_bundle_pct` | number, optional | Upper bound on creation-slot wallet holdings at the holder snapshot | `100 * upper / supply` using a complete bundle known by the holder snapshot and positive supply | `src/solana_quant/data/prepare.py` |
+| `qualifying_wallets_holding` | integer, optional | Active listed wallets with a positive non-excluded listed balance | Count distinct owners at the holder snapshot's `known_time`. A partial list gives a lower bound. | `src/solana_quant/data/prepare.py` |
+| `listed_wallet_sells_60m` | integer, optional | Active listed wallets whose visible balance fell within the trailing 60 minutes | Use this mint's holder snapshots by `known_time`, including both endpoints. Omit the field if a previously visible active wallet is missing from a later incomplete list. | `src/solana_quant/data/prepare.py` |
 
 For `insider_bundle_pct`, `upper` starts with the sum of non-excluded listed balances held by
 bundle wallets. For an incomplete holder list, add the smallest listed balance once per bundle

@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     prepare = commands.add_parser("prepare-data", help="convert collected events to a replay fixture")
     prepare.add_argument("--events", required=True, action="append", type=Path, help="collector JSONL input")
     prepare.add_argument("--out", required=True, type=Path, help="output JSONL fixture")
+    prepare.add_argument("--wallets", type=Path, metavar="FILE", help="time-versioned qualifying wallet TOML")
     replay = commands.add_parser(
         "replay", help="run an offline fixture", formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -111,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "prepare-data":
         try:
-            written, skipped = prepare_data(args.events, args.out)
+            written, skipped = prepare_data(args.events, args.out, wallets=args.wallets)
         except (ValueError, OSError) as error:
             prepare.error(str(error))
         for label, counts in (("written", written), ("skipped", skipped)):
