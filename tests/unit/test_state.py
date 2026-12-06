@@ -3,8 +3,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from random import Random
 
+import pytest
+
 from solana_quant.data import load_fixture
-from solana_quant.features import FieldValue, MarketState, MarketStateConfig, Missing, Stale
+from solana_quant.features import (
+    FieldValue,
+    MarketState,
+    MarketStateConfig,
+    Missing,
+    Stale,
+    default_max_ages,
+)
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -90,3 +99,37 @@ def test_as_of_is_invariant_to_shuffled_events_and_duplicates():
         state = MarketState(stream, config)
         for event in ordered:
             assert state.as_of(event.mint, event.known_time) == baseline.as_of(event.mint, event.known_time)
+
+
+@pytest.mark.parametrize("field", ["mint_authority_revoked", "freeze_authority_revoked"])
+def test_authority_age_limit_preserves_latest_known_observation(field):
+    event = load_fixture(FIXTURES / "events_sorted.jsonl")[0]
+    initial = replace(
+        event,
+        known_time=event.event_time + timedelta(seconds=10),
+        payload={field: False, "liquidity_usd": 100},
+    )
+    updated = replace(
+        initial,
+        source="updated",
+        known_time=initial.known_time + timedelta(hours=3),
+        payload={field: True},
+    )
+    max_ages = default_max_ages(initial.payload, 60)
+    state = MarketState([updated, initial], MarketStateConfig(max_ages))
+    assert state.require(initial.mint, initial.event_time, field) == Missing(field, "field_not_observed")
+
+    t = initial.known_time + timedelta(hours=2)
+    assert state.require(initial.mint, t, field) == FieldValue(
+        False, initial.known_time, initial.source, initial.event_time,
+    )
+    assert state.require(initial.mint, t, "liquidity_usd") == Stale(
+        "liquidity_usd", "max_age_exceeded", initial.known_time, timedelta(hours=2), timedelta(seconds=60),
+    )
+
+    t = updated.known_time + timedelta(hours=2)
+    assert state.require(initial.mint, t, field) == FieldValue(
+        True, updated.known_time, updated.source, updated.event_time,
+    )
+    with pytest.raises(ValueError, match="max_age must be non-negative"):
+        MarketStateConfig({**max_ages, "liquidity_usd": timedelta(seconds=-1)})
