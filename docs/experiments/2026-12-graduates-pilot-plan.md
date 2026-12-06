@@ -26,3 +26,5 @@ Use the same paper execution assumptions for every variant. Start with 1,000 cas
 fee per fill, a 1% pool cap, and a 5% maximum slippage threshold. Report collection coverage, missing
 evidence and abstentions, trades, and PnL for every variant, including zero-trade and negative results.
 Report the outcome even if the pilot stops early or coverage is insufficient to compare strategies.
+
+Results: [2026-12-05-graduates-pilot-results.md](2026-12-05-graduates-pilot-results.md).
