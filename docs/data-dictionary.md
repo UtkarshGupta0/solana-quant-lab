@@ -146,15 +146,17 @@ supply). The two supply fields are raw-unit digit strings. Otherwise `lp` is nul
 
 The `pump_bundle` source emits `bundle` events for mint lookups. The envelope uses creation block
 time as `event_time` and the final response time as `known_time`. If creation is unknown,
-`event_time` is the final response time.
+`event_time` is the final response time. The collector uses an ascending
+`getTransactionsForAddress` signatures request to locate the oldest slot, then fetches
+full parsed transactions filtered to that slot.
 
 | Field | JSON type | Meaning |
 | --- | --- | --- |
-| `creation_signature` | string or null | Oldest matching successful Pump create signature in the scanned history |
+| `creation_signature` | string or null | First matching successful Pump Create signature in the oldest slot |
 | `slot` | integer or null | Creation transaction slot |
 | `wallets` | array of strings | Sorted owners with an increase in mint balance in at least one successful creation-slot transaction, excluding the curve and verified PumpSwap pools |
-| `complete` | boolean | True when creation was found and its slot was processed within the signature cap |
-| `pages_read` | integer | Number of finalized signature pages read |
+| `complete` | boolean | True when creation was found and the full slot fit within the transaction cap without pagination |
+| `requests` | integer | Number of RPC attempts for the mint, including retries and owner-account requests |
 
 Incomplete bundle events carry an empty wallet list.
 
