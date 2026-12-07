@@ -5,8 +5,11 @@ selected by SHA-256 of the transaction signature modulo 100. Collection limits a
 which events are observed. Track each mint for 7,200 seconds after a qualifying event.
 
 Run `configs/pilot/graduates-2026-12.toml` for up to 7,200 seconds of round admission in 300-second
-rounds, subject to the 35,000 estimated Helius credit budget. One request, including each retry, counts
-as one estimated credit for feed, holders, and bundles. Record actual receipt totals and the stop reason.
+rounds, subject to the 35,000 estimated Helius credit budget. Each feed and holders request
+counts as one estimated credit, and each bundle request counts as ten estimated credits.
+The bundle weight applies to owner-account calls as well, which conservatively overestimates
+their cost. Retries carry the same weights. Record raw request totals, weighted credit estimates,
+and the stop reason.
 DexScreener and public Solana RPC authority requests are outside the Helius credit budget.
 
 The authority collector records mint and freeze authority snapshots for tracked mints that lack a prior

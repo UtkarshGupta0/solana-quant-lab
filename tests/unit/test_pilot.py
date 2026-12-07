@@ -148,7 +148,7 @@ def test_tracking_parallel_launch_and_environment(config, tmp_path, monkeypatch)
     assert rows[0] == {
         "round": 1, "started": NOW.isoformat(), "finished": NOW.isoformat(), "tracked_count": 2,
         "exit_codes": dict.fromkeys(("feed", "dex", "holders", "bundle", "authority"), 0),
-        "helius_requests": 0,
+        "helius_requests": 0, "helius_credits_estimate": 0,
     }
     assert rows[1] == {"stop_reason": "duration", "config_sha256": config.sha256}
     assert all(sentinel not in path.read_text() for path in tmp_path.rglob("*") if path.is_file())
@@ -167,10 +167,30 @@ def test_budget_uses_largest_delta_and_skips_empty_collectors(config, tmp_path):
         append(tmp_path / "feed/runs.jsonl", requests=next(counts))
         return Child()
 
-    assert run_pilot(replace(config, helius_credit_budget=11), tmp_path, spawn=spawn) == "budget"
+    assert run_pilot(replace(config, helius_credit_budget=20), tmp_path, spawn=spawn) == "budget"
     rows = receipts(tmp_path)
     assert [row["helius_requests"] for row in rows[:-1]] == [7, 8]
+    assert [row["helius_credits_estimate"] for row in rows[:-1]] == [16, 17]
     assert (tmp_path / "tokens/round-1.txt").read_text() == ""
+
+
+def test_bundle_round_delta_is_weighted_for_budget_projection(config, tmp_path):
+    feed_event(tmp_path, "mint", 0)
+    bundles = []
+
+    def spawn(argv, **kwargs):
+        if argv[argv.index("--source") + 1] == "pump_bundle":
+            bundles.append(1)
+            append(tmp_path / "bundle/runs.jsonl", requests=2)
+        return Child()
+
+    assert run_pilot(
+        replace(config, helius_credit_budget=39), tmp_path, now=lambda: NOW, spawn=spawn,
+    ) == "budget"
+    assert len(bundles) == 1
+    round_receipt, _ = receipts(tmp_path)
+    assert round_receipt["helius_requests"] == 2
+    assert round_receipt["helius_credits_estimate"] == 20
 
 
 def test_failure_streak_is_per_collector_and_survives_skips(config, tmp_path):

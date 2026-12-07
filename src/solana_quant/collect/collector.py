@@ -8,7 +8,7 @@ import time
 import tomllib
 from collections import deque
 from collections.abc import Callable, Generator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from itertools import cycle
 from pathlib import Path
@@ -172,6 +172,7 @@ def collect[LookupT: MarketLookup](
             method = getattr(lookup, "method", "GET")
             steps = sequence(lookup) if sequence is not None else None
             request = next(steps) if steps is not None else getattr(lookup, "body", None)
+            requests_before_lookup = counts["requests"]
             later_step = False
             pending_error = None
 
@@ -254,6 +255,14 @@ def collect[LookupT: MarketLookup](
                         except (TypeError, ValueError, RecursionError) as error:
                             failure = f"invalid {source_label} response: {error}"
                         else:
+                            # A bundle sequence sees successful responses. Count HTTP retries here too.
+                            if source == "pump_bundle":
+                                observations = [
+                                    replace(event, payload={
+                                        **event.payload, "requests": counts["requests"] - requests_before_lookup,
+                                    }) if event.kind == "bundle" else event
+                                    for event in observations
+                                ]
                             write_observations(observations)
                             pending_error = None
                             break

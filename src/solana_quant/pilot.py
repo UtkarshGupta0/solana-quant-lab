@@ -73,12 +73,13 @@ def _tracked(out, started, track_s):
     }
 
 
-def _requests(out):
-    return sum(
-        row["requests"]
-        for name in ("feed", "holders", "bundle")
-        for row in _rows(out / name / "runs.jsonl")
-    )
+def _helius_usage(out: Path) -> tuple[int, int]:
+    requests = credits = 0
+    for name, credit_weight in (("feed", 1), ("holders", 1), ("bundle", 10)):
+        count = sum(row["requests"] for row in _rows(out / name / "runs.jsonl"))
+        requests += count
+        credits += count * credit_weight
+    return requests, credits
 
 
 def _append(path, receipt):
@@ -129,8 +130,8 @@ def run_pilot(
             if elapsed() >= deadline:
                 reason = "duration"
                 break
-            before = _requests(out)
-            if before + estimate > config.helius_credit_budget:
+            _, credits_before = _helius_usage(out)
+            if credits_before + estimate > config.helius_credit_budget:
                 reason = "budget"
                 break
 
@@ -173,11 +174,12 @@ def run_pilot(
                 _terminate(children)
 
             codes = {name: child.returncode for name, child in children.items()}
-            after = _requests(out)
-            estimate = max(estimate, after - before)
+            requests, credits = _helius_usage(out)
+            estimate = max(estimate, credits - credits_before)
             _append(receipts, {
                 "round": round_number, "started": started.isoformat(), "finished": now().isoformat(),
-                "tracked_count": len(tracked), "exit_codes": codes, "helius_requests": after,
+                "tracked_count": len(tracked), "exit_codes": codes, "helius_requests": requests,
+                "helius_credits_estimate": credits,
             })
             if interrupted:
                 break
