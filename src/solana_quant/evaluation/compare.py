@@ -52,7 +52,7 @@ def run_comparison(
 
     rows = []
     table = [
-        "Results are from synthetic fixtures and are not evidence of a live edge.",
+        "Paper replay of a recorded fixture; results are not evidence of a live edge.",
         "",
         "| Strategy | Removed gate | Fee fraction | Latency (s) | Trades | Realized P&L | Max drawdown |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: |",

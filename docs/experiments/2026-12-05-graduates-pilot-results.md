@@ -41,7 +41,7 @@ authority max age gave st1ne 5 closed trades (-14.43) on the backfill fixture; i
 - bramo variants: of about 18,174 screens, `liquidity_usd` rejected 17,783 and `insider_bundle_pct` 17,717 (bundle
   coverage above). Their zero trades reflect data coverage and the $20k liquidity bar, not a tested edge.
 - `verify-run` reconciliation: status ok, 0 violations, for both comparisons.
-- `comparison.md` says "synthetic fixtures"; that boilerplate is wrong for this collected data.
+- `comparison.md` said "synthetic fixtures"; that boilerplate was wrong for collected data and is fixed.
 
 ## Decision evaluation (evaluate-decisions, design s6)
 

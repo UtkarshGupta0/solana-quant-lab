@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     target.add_argument("--run", type=Path)
     target.add_argument("--compare", type=Path)
     compare = commands.add_parser(
-        "compare", help="compare strategies on a synthetic fixture",
+        "compare", help="compare strategies on a recorded fixture",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     compare.add_argument("--fixture", required=True, type=Path, help="versioned JSONL input")

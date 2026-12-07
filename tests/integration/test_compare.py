@@ -46,7 +46,7 @@ def test_comparison_is_deterministic_and_includes_cash(tmp_path):
     assert baseline["metrics"]["fill_count"] == 0
     assert (first / baseline["artifacts"] / "decisions.jsonl").read_bytes() == b""
     assert (first / "comparison.md").read_text().splitlines()[0] == (
-        "Results are from synthetic fixtures and are not evidence of a live edge."
+        "Paper replay of a recorded fixture; results are not evidence of a live edge."
     )
 
 
