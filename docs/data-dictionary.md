@@ -155,7 +155,7 @@ full parsed transactions filtered to that slot.
 | `creation_signature` | string or null | First matching successful Pump Create signature in the oldest slot |
 | `slot` | integer or null | Creation transaction slot |
 | `wallets` | array of strings | Sorted owners with an increase in mint balance in at least one successful creation-slot transaction, excluding the curve and verified PumpSwap pools |
-| `complete` | boolean | True when creation was found and the full slot fit within the transaction cap without pagination |
+| `complete` | boolean | True when creation was found and the full slot fit within the transaction cap (Helius returns a cursor even on a short final page, so the cursor is not used) |
 | `requests` | integer | Number of RPC attempts for the mint, including retries and owner-account requests |
 
 Incomplete bundle events carry an empty wallet list.

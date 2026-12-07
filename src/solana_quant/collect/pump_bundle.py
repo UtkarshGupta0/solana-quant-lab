@@ -197,7 +197,8 @@ class PumpBundle:
             limit=self.config.max_slot_transactions + 1,
         )
         requests = 2
-        transactions, slot_count, token = _slot_transactions(body, slot)
+        # Helius returns a cursor even on a short final page; overflow shows as more than the cap.
+        transactions, slot_count, _ = _slot_transactions(body, slot)
         for signature, creation in transactions:
             curve = _creation_curve(creation, lookup.mint)
             if curve is not None:
@@ -206,7 +207,7 @@ class PumpBundle:
             return [self._event(lookup, received, requests)]
 
         wallets: set[str] = set()
-        complete = slot_count <= self.config.max_slot_transactions and token is None
+        complete = slot_count <= self.config.max_slot_transactions
         if complete:
             for _, transaction in transactions:
                 meta = transaction["meta"]

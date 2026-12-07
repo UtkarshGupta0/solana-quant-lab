@@ -86,7 +86,7 @@ def test_bundle_gains_and_seen_mint(tmp_path, extra_buyers):
     owners = sorted([*wallets, POOL])
     owner_response = _response([_owner(SWAP, POOL_DISC) if owner == POOL else None for owner in owners])
     receipt, calls, (event,) = _collect(
-        tmp_path, [_page(_signature("create"), token="more-history"), _page(*transactions), owner_response],
+        tmp_path, [_page(_signature("create"), token="more-history"), _page(*transactions, token="10:5"), owner_response],
     )
     assert receipt["snapshots"] == 1
     assert [call["method"] for call in calls] == [
@@ -136,13 +136,13 @@ def test_creation_missing_from_successful_slot_transactions(tmp_path):
     }
 
 
-@pytest.mark.parametrize("overflow", [True, False])
-def test_truncated_creation_slot_is_incomplete(tmp_path, overflow):
-    transactions = [_transaction(name="Create", post=[(CREATOR, 10)])]
-    if overflow:
-        transactions.append(_transaction("failed", err="AccountNotFound"))
+@pytest.mark.parametrize("token", [None, "10:2"])
+def test_truncated_creation_slot_is_incomplete(tmp_path, token):
+    transactions = [
+        _transaction(name="Create", post=[(CREATOR, 10)]), _transaction("failed", err="AccountNotFound"),
+    ]
     _, calls, (event,) = _collect(tmp_path, [
-        _page(_signature("create")), _page(*transactions, token=None if overflow else "more-slot-rows"),
+        _page(_signature("create")), _page(*transactions, token=token),
     ], max_slot_transactions=1)
     assert len(calls) == 2
     assert calls[1]["params"][1]["limit"] == 2
