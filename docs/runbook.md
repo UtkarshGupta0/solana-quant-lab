@@ -87,15 +87,15 @@ quant-lab collect --source pump_bundle --config configs/data/pump-bundle.toml \
   --tokens runs/mints.txt --out runs/collect-pump-bundle --duration 300
 ```
 
-The collector attempts each unrecorded mint once per run. Each finalized signature page, transaction
-read, and batch of up to 100 candidate owner accounts costs one RPC credit. The total is the number
-of pages plus the successful signatures inspected for creation, plus the remaining successful
-creation-slot signatures, plus owner batches and retries. Older high-activity mints can exhaust
-the request or time budget during creation search. If the last allowed signature page is full,
-the collector records an incomplete bundle after pagination, with no transaction reads.
-An interrupted lookup records a collection
-error and is eligible on a future run. A recorded bundle, including an incomplete bundle, is
-skipped on subsequent runs to the same output directory.
+The collector attempts each unrecorded mint once per run. One finalized
+`getTransactionsForAddress` signatures request, sorted oldest first with limit 1, locates the
+candidate creation slot. A second request fetches full parsed transactions in that slot with
+a limit of one more than `max_slot_transactions`. The collector looks for Create among successful
+transactions and checks candidate wallet owners with `getMultipleAccounts` in batches of up to 100.
+An absent or failed oldest signature, missing Create, or truncated slot produces an incomplete bundle
+with no wallets. The bundle's `requests` field counts RPC attempts for that mint, including retries.
+An interrupted lookup records a collection error and is eligible on a future run. A recorded
+bundle, including an incomplete bundle, is skipped on subsequent runs to the same output directory.
 
 Pass both event files to derive the bundle share.
 
@@ -265,13 +265,15 @@ event in `authority/events.jsonl`. It reads those mints from `tokens/round-N-aut
 The 2026-12-05 pilot ran without the authority collector. Its authority data was backfilled post hoc in a
 labelled sensitivity run.
 
-Before admitting a round, add the cumulative `requests` from the feed, holders, and bundle run receipts to
-the largest increase in that total during a completed round of this invocation. The estimate starts at
-zero. The pilot stops if this sum exceeds the configured budget. DexScreener and public Solana RPC authority
-requests are excluded. Each counted RPC request represents one estimated Helius credit, including retries.
-This admission rule can overshoot if a
-round costs more than estimated. A terminated collector may also have issued requests before it could
-write a receipt. Check provider usage for billed credits.
+Before admitting a round, add cumulative estimated Helius credits to the largest increase in
+that estimate during a completed round of this invocation. The projected round cost starts at
+zero. The pilot stops if this sum exceeds the configured budget. Each feed and holders request
+counts as one estimated credit. Each bundle request counts as ten, including owner-account
+requests and retries. DexScreener and public Solana RPC authority requests are excluded. The round
+receipt records the raw Helius request total in `helius_requests` and the cumulative weighted total
+in `helius_credits_estimate`. This admission rule can overshoot if a round costs more than
+estimated. A terminated collector may also have issued requests before it could write a receipt.
+Check provider usage for billed credits.
 
 Press Ctrl+C or send SIGTERM to the pilot process to stop it. The driver terminates and reaps active
 collectors, then appends an `interrupted` receipt. Round records and the final stop reason and config hash
