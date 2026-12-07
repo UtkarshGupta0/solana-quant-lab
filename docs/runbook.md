@@ -333,3 +333,11 @@ quant-lab evaluate-decisions \
   --jev-archive runs/decision-evaluation-jev/jev-attempts.jsonl \
   --out runs/decision-evaluation-jev-offline
 ```
+
+## Research dashboard
+
+`python scripts/dashboard.py [--port 8765]` serves a read-only dashboard on 127.0.0.1 (open the printed URL;
+add `?theme=light` or `?theme=dark` to force a theme). It reads `runs/<pilot>/` receipts, collector logs,
+`compare/` and `eval/` artifacts, the orchestrator board and git history; it writes nothing and shows no keys.
+A running pilot is detected from its process and refreshed every 10 s. The HTTP server lives in `scripts/`
+because the `solana_quant` package keeps network modules out of everything but `collect/http_transport.py`.
