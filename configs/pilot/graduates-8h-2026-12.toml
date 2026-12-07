@@ -1,0 +1,10 @@
+total_duration_s = 28800
+round_s = 300
+track_s = 28800
+helius_credit_budget = 175000
+
+feed = "../data/pump-feed.toml"
+dex = "../data/pilot-dexscreener.toml"
+holders = "../data/pilot-helius-holders.toml"
+bundle = "../data/pump-bundle.toml"
+authority = "../data/pilot-solana-rpc.toml"

@@ -31,3 +31,10 @@ evidence and abstentions, trades, and PnL for every variant, including zero-trad
 Report the outcome even if the pilot stops early or coverage is insufficient to compare strategies.
 
 Results: [2026-12-05-graduates-pilot-results.md](2026-12-05-graduates-pilot-results.md).
+
+## 8 h follow-up (2026-12-07)
+
+`configs/pilot/graduates-8h-2026-12.toml`: same universe, collectors and paper assumptions; 28,800 s of rounds,
+28,800 s tracking per mint, 175,000 estimated Helius credits (bundle requests weighted 10). Adds point-in-time
+authority (8i) and getTransactionsForAddress creation-slot bundles (8k). Mints first seen in roughly the first
+2 h get the full 6 h label horizon; later mints are censored by the evaluation.
