@@ -38,3 +38,5 @@ Results: [2026-12-05-graduates-pilot-results.md](2026-12-05-graduates-pilot-resu
 28,800 s tracking per mint, 175,000 estimated Helius credits (bundle requests weighted 10). Adds point-in-time
 authority (8i) and getTransactionsForAddress creation-slot bundles (8k). Mints first seen in roughly the first
 2 h get the full 6 h label horizon; later mints are censored by the evaluation.
+
+Results: [2026-12-07-graduates-8h-pilot-results.md](2026-12-07-graduates-8h-pilot-results.md).
