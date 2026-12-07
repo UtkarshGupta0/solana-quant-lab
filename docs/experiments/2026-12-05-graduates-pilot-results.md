@@ -7,8 +7,13 @@ Artifacts (gitignored): `runs/pilot-graduates-2026-12-05/`.
 
 - 24 rounds of 300 s, 19:14-21:14 UTC, stop reason `duration`; 29,608 of 35,000 estimated Helius credits.
 - Every collector exited 0 in every round. Error events: feed 4 (HTTP), DexScreener 124 (117 TLS
-  certificate-verification failures spread over 19:39-21:04, 7 timeouts; cause not diagnosed), holders 64,
+  certificate-verification failures spread over 19:39-21:04, 7 timeouts), holders 64,
   bundle 91 (70 HTTP, 21 lookups cut by the request cap).
+- The TLS failures were "Hostname mismatch, certificate is not valid for 'api.dexscreener.com'": some connections
+  reached a server presenting another certificate. Rechecked 2026-12-07: DNS returns Cloudflare addresses, IPv4
+  serves the correct `*.dexscreener.com` certificate, IPv6 is unreachable; not reproducible. Most likely transient
+  network-side interception or resolution on the collection host's network. The collector correctly refused the
+  connection and logged an error event; no code change.
 - Universe: 189 pump mints (graduates plus 1-in-100 sampled launches); 111 tracked in the last round. The
   fixture also holds 65 non-feed mints that appeared as DexScreener pair counterparts (no holder data).
 - Coverage of tracked mints: prices 111/111, holders 111/111, creation-slot bundles 12/111. Finding a
