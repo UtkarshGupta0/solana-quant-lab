@@ -40,7 +40,7 @@ accounts, so small early buyers are invisible.
 
 `python scripts/derive_qualifying_wallets.py runs/pilot-graduates-2026-12-05 runs/pilot-graduates-8h-2026-12-07`:
 559 mints with a holder snapshot, 461 priced, 96 resolvable (48 wins), 972 candidate wallets, **35 qualifying**,
-added 2026-12-08T18:36:37Z to `configs/wallets/qualifying.toml`. 20 of the 35 rest on exactly 2 wins of 2; 9 appear
+added 2026-12-08T18:36:37Z to `configs/wallets/qualifying.toml`. 20 of the 35 rest on exactly 2 wins of 2; 10 appear
 early in 9-19 resolvable mints, which looks like automated sniping rather than discretionary trading.
 
 Caveats found after computing, kept for v2 rather than changing v1: a win can resolve early while a loss needs a
