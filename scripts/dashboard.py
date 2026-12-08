@@ -1,10 +1,11 @@
 """Serve the local, read-only research dashboard on 127.0.0.1.
 
-Usage: python scripts/dashboard.py [--port 8765] [--runs runs]
-Then open http://127.0.0.1:8765/ . The page refreshes itself (10 s while a pilot runs, 30 s otherwise).
+Usage: python scripts/dashboard.py [--port 8790] [--runs runs]
+Then open http://127.0.0.1:8790/ . The page refreshes itself (10 s while a pilot runs, 30 s otherwise).
 """
 
 import argparse
+import errno
 import json
 import sys
 from http import HTTPStatus
@@ -56,12 +57,18 @@ def _handler(dashboard: Dashboard) -> type[BaseHTTPRequestHandler]:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Local read-only research dashboard")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--runs", type=Path, default=REPO / "runs")
     parser.add_argument("--orchestrator", type=Path, default=REPO.parents[1] / "agent-orchestrator/bin/orchestrator")
     args = parser.parse_args(argv)
     dashboard = Dashboard(args.runs, repo=REPO, orchestrator=args.orchestrator)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), _handler(dashboard))
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), _handler(dashboard))
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+        sys.exit(f"port {args.port} is in use: the dashboard may already be running at "
+                 f"http://127.0.0.1:{args.port}/ ; otherwise pass --port with a free port")
     print(f"dashboard: http://127.0.0.1:{args.port}/  (Ctrl-C to stop)", flush=True)
     try:
         server.serve_forever()
