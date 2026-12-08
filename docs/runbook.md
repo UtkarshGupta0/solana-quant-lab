@@ -65,6 +65,10 @@ token accounts for the mint. Exactly one verified PumpSwap pool with a readable 
 one `getTokenSupply` request. Each request costs one Helius RPC credit and retries count toward the configured
 limits. A dry run prints the initial keyless request for each mint. Later requests depend on live responses.
 
+At startup, the holder collector reads the output directory's existing `events.jsonl` to order mints.
+Mints without a successful holder snapshot go first, followed by mints with the oldest latest snapshots.
+Ties follow token-file order. The dry run displays the same order.
+
 ### Pump launch and migration feeds
 
 Export `SOLANA_RPC_API_KEY`. The source uses two built-in authority addresses, so omit `--tokens`.

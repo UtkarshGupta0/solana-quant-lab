@@ -1,5 +1,5 @@
 allowed_hosts = ["mainnet.helius-rpc.com"]
-max_requests_per_minute = 240
-max_requests = 1500
+max_requests_per_minute = 360
+max_requests = 2500
 max_duration_s = 300
-min_poll_interval_s = 180
+min_poll_interval_s = 240

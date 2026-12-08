@@ -70,7 +70,7 @@ def test_shipped_config(config):
     authority = SolanaRpcConfig.load(config.collectors["authority"])
     assert authority.allowed_hosts == ("api.mainnet.solana.com",)
     for collector, limits in (
-        (dex, (100, 600, 300, 60)), (holders, (240, 1500, 300, 180)),
+        (dex, (100, 600, 300, 60)), (holders, (360, 2500, 300, 240)),
         (authority, (60, 120, 300, 300)),
     ):
         assert (
@@ -78,6 +78,14 @@ def test_shipped_config(config):
             collector.max_duration_s, collector.min_poll_interval_s,
         ) == limits
     PumpBundleConfig.load(config.collectors["bundle"])
+
+
+def test_shipped_24h_config():
+    config = PilotConfig.load(CONFIG.with_name("graduates-24h-2026-12.toml"))
+    assert (config.total_duration_s, config.round_s, config.track_s, config.helius_credit_budget) == (
+        86400, 300, 28800, 650000,
+    )
+    assert config.collectors == PilotConfig.load(CONFIG.with_name("graduates-8h-2026-12.toml")).collectors
 
 
 @pytest.mark.parametrize("key,value", [
