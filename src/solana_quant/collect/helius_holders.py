@@ -6,6 +6,7 @@ import re
 import struct
 from collections.abc import Generator
 from datetime import datetime
+from pathlib import Path
 
 from solana_quant.collect import WRAPPED_SOL_MINT, reject_json_constant
 from solana_quant.collect.dexscreener import SCHEMA_VERSION
@@ -24,6 +25,33 @@ POOL = bytes([241, 154, 109, 4, 17, 177, 109, 188])
 _CREATOR_OFFSETS = {"pump_bonding_curve": 49, "pumpswap_pool": 211}
 _BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 _ADDRESS = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
+
+
+def rotate_lookups(lookups: list[HeliusRpcLookup], out: Path) -> list[HeliusRpcLookup]:
+    """Prioritize mints with the oldest or no successful holder snapshot."""
+    try:
+        stream = (out / "events.jsonl").open("rb")
+    except FileNotFoundError:
+        return lookups
+
+    tracked = {lookup.mint for lookup in lookups}
+    latest: dict[str, datetime] = {}
+    with stream:
+        for line in stream:
+            try:
+                row = json.loads(line, parse_constant=reject_json_constant)
+                match row:
+                    case {"source": source, "kind": "holder_snapshot", "mint": str(mint),
+                          "known_time": str(known_time)} if source == SOURCE and mint in tracked:
+                        snapshot = datetime.fromisoformat(known_time)
+                    case _:
+                        continue
+            except (ValueError, RecursionError):
+                continue
+            if snapshot.tzinfo is not None and (mint not in latest or snapshot > latest[mint]):
+                latest[mint] = snapshot
+
+    return sorted(lookups, key=lambda lookup: (lookup.mint in latest, latest.get(lookup.mint)))
 
 
 def _base58(data: bytes) -> str:

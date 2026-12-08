@@ -40,3 +40,14 @@ authority (8i) and getTransactionsForAddress creation-slot bundles (8k). Mints f
 2 h get the full 6 h label horizon; later mints are censored by the evaluation.
 
 Results: [2026-12-07-graduates-8h-pilot-results.md](2026-12-07-graduates-8h-pilot-results.md).
+
+## 24 h run
+
+Use `configs/pilot/graduates-24h-2026-12.toml` for up to 86,400 s of round admission with 300 s rounds,
+28,800 s of tracking per mint, and a budget of 650,000 estimated Helius credits. It uses the same
+collectors as the 8 h run. The holder collector allows 360 requests per minute and up to 2,500 requests
+per round, with a 240 s minimum poll interval.
+
+Each round prioritizes mints without a holder snapshot, then mints whose latest snapshot is oldest.
+This lets later rounds reach mints that previously went unpolled when the holder collector ran out
+of time before reaching the end of the sorted token file.
