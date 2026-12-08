@@ -35,3 +35,14 @@ Pilots `runs/pilot-graduates-2026-12-05/` and `runs/pilot-graduates-8h-2026-12-0
 Early top holders of winners include snipers and insiders; the insider/bundle gate is evaluated separately and may
 conflict. Two pilots (about 10 h) is a small base: few wallets may qualify. Holder snapshots list only the largest
 accounts, so small early buyers are invisible.
+
+## Outcome (computed after the rule above was committed in 7b0bc8f)
+
+`python scripts/derive_qualifying_wallets.py runs/pilot-graduates-2026-12-05 runs/pilot-graduates-8h-2026-12-07`:
+559 mints with a holder snapshot, 461 priced, 96 resolvable (48 wins), 972 candidate wallets, **35 qualifying**,
+added 2026-12-08T18:36:37Z to `configs/wallets/qualifying.toml`. 20 of the 35 rest on exactly 2 wins of 2; 9 appear
+early in 9-19 resolvable mints, which looks like automated sniping rather than discretionary trading.
+
+Caveats found after computing, kept for v2 rather than changing v1: a win can resolve early while a loss needs a
+full 6 h of data, so win rates are biased upward when tracking ends before 6 h; and 2-of-2 is a thin basis. The
+list is evaluated only on the 24 h run collected after it was made.

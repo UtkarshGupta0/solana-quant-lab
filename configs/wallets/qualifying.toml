@@ -1,1 +1,211 @@
 # Qualifying wallets and their activity intervals. Record additions at their actual UTC time.
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "1mao3Trg5JR9X8L8FQ8tiUEPq2PEnR6q11rSQkGSoek"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "2NJmmCigE3cDj29PTopV7jwYCZ4gciuo1VrmdyEJBn7Q"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 8 wins of 13 resolvable early appearances
+[[wallets]]
+address = "3D78H7D8rdpskzQPLhKkeGnvZnQVftG6aMSDbuYXwYGw"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "3P6etC8pn8ofp9uVE12kEqwd79KaWBNwHCYNTn4cn4Hp"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "3R84YXspMfm4FkgCErRAV9qgp6rTZftobZ7eJMk7X4X9"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "3Rr4LvtWGL2DWa5sL6TDuPDiiHt3R1QdmHkbSYZWRGZF"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 10 wins of 18 resolvable early appearances
+[[wallets]]
+address = "3wySUKHiD15kUD7sunNe1FQpogv2FK7Tw7TzSJyC9Ft8"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 11 wins of 19 resolvable early appearances
+[[wallets]]
+address = "3wzDVfftnkRFLY6PVpLGXVzd8g4tqQM93uaEvp28716L"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "4vNo65a3SvVvqt3sxhRMtchngFv1r8W4j4z15c8TkcD3"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "5QQ5Xi9iyY29th4bt5q9GEA1QFSVprMDk6FRadupE7Aj"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "5SvCHLjqNHujsxLdQLFUVU5wMKD3rSZZminJ6i1uf9in"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "5WyEPv26oyHr5vRJc14z9We9i3ZMdD1Q9vfZAM2TdVxw"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 6 wins of 10 resolvable early appearances
+[[wallets]]
+address = "5Y95Cm2EqSgkr94cxf7VXGnSFjfLx6yg86wH52RcKNRT"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 7 wins of 14 resolvable early appearances
+[[wallets]]
+address = "5rG8NXD7sBhTQGGWJEVyN94Zps5wAFpR2LpVJxFKNvJ"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 3 resolvable early appearances
+[[wallets]]
+address = "6DQAGJT7VZPVBsuG4kn3AvpyHCEi7B2RFFvMZdbqQqqP"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 6 wins of 12 resolvable early appearances
+[[wallets]]
+address = "8LAwf7n2mFbgWWNR6gcvT714Satqh4CyYsdAC6S8sBsT"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 3 wins of 5 resolvable early appearances
+[[wallets]]
+address = "8LjL78hT4gcWHRjqJu9WkD1bVbVEz1ho6ydTwpdTukds"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 3 resolvable early appearances
+[[wallets]]
+address = "9CW7DBWnu9zoqF3QS33qZ51jTLguMA1EUveacJsotMge"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 3 wins of 5 resolvable early appearances
+[[wallets]]
+address = "9Hr89hNJgz16UWTF9dGbRL7iuBi1NW5g3u8gqoRTNUNe"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 9 wins of 17 resolvable early appearances
+[[wallets]]
+address = "Aem7tnZsb8cborazjNpN8TarB5RMhLyxS6YZTv9KhZxt"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "BLQ2Nb44DyHNjeZsn1WNfLPfwvAnrVFYv3VGf6xXe4ZD"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "BNEnz1YtUQWH3bRtGaGjipPxHagWLeR8YjFQWmtG3JhJ"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "BNViKxmXDoEs4heJB2S9fC6fRaQ4dbd3fe3wtsnhfgTR"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "CWNYbhtaJh21kxJ9CyrgvFC7dzHMqwENdGvmMqEx33SH"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "CYs7CCiAqzohe3G8KgXoBAeYxVjQWLnScquBMddqBDfa"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "CyaE1VxvBrahnPWkqm5VsdCvyS2QmNht2UFrKJHga54o"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "DUMPGrmKDvRdJK2gFbfCgy4SAZo9wuy1ShhnRkbjtY5z"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "Dv1SU2THvDrFEqh3aoiyAoZrcxsc7fDCsv4pFrvec2bk"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "EqiFgyNw6kgrmYstWyrP8VjKhka7XEmKTZzHSmwpr1Zb"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "FBC796RnayiENcQx3pqBeALSbm1vJrRcjUZ7NfWHMAFj"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 9 wins of 17 resolvable early appearances
+[[wallets]]
+address = "Fs9RN3wAsuJKPbTmtX5eek1bhW5krNH8RkQxkFAtgNfR"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 8 wins of 9 resolvable early appearances
+[[wallets]]
+address = "H9SaZazTkfFYgqXoEYDzfQNVLnDLph7C65BB4vX9c9Sw"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 2 resolvable early appearances
+[[wallets]]
+address = "HZX4ZbxaRxfFAqeGpWJS7B7jk26TuEeDRc3LoUv9k96i"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 9 wins of 18 resolvable early appearances
+[[wallets]]
+address = "VvQThRycafmSoJeEKWiCxFwF3Pf4rKCeGhF1ViKefbR"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
+
+# rule v1: 2 wins of 4 resolvable early appearances
+[[wallets]]
+address = "sobLmyY3kjTYqk2r7Ui18PC6YzHUBDaD2tk6PPNAv4o"
+added = "2026-12-08T18:36:37Z"
+source = "research:pilot-derived-v1"
