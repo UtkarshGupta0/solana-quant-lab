@@ -2,6 +2,7 @@ import base64
 import io
 import json
 from datetime import timedelta
+from math import ceil
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -11,8 +12,9 @@ from test_collect import START, FakeClock, records
 from test_helius_rpc import SENTINEL, _reply, _response
 
 from solana_quant.cli import main
+from solana_quant.collect import helius_rpc
 from solana_quant.collect.collector import collect
-from solana_quant.collect.helius_holders import SOURCE, holder_snapshot
+from solana_quant.collect.helius_holders import SOURCE, holder_snapshot, rotate_lookups
 from solana_quant.collect.helius_rpc import API_KEY_ENV, HOST, URL, HeliusRpcConfig, HeliusRpcLookup
 from solana_quant.collect.http_transport import HttpTransport
 
@@ -28,6 +30,73 @@ POOL_DISC = bytes([241, 154, 109, 4, 17, 177, 109, 188])
 CONFIG = Path(__file__).resolve().parents[2] / "configs/data/helius-holders.toml"
 CREATOR = "1" * 31 + "8"
 CREATOR_BYTES = bytes(31) + b"\x07"
+
+
+def _snapshot_row(mint, known_time, *, source=SOURCE, kind="holder_snapshot"):
+    return json.dumps({"source": source, "kind": kind, "mint": mint, "known_time": known_time})
+
+
+def test_rotation_uses_latest_snapshot_and_preserves_ties(tmp_path):
+    recent, tied_first, new_first, tied_second, new_second = ADDRESSES[:5]
+    lookups = [HeliusRpcLookup(mint) for mint in ADDRESSES[:5]]
+    rows = [
+        _snapshot_row(recent, "2026-12-07T02:00:00Z"),
+        _snapshot_row(tied_second, "2026-12-07T01:00:00Z"),
+        _snapshot_row(recent, "2026-12-06T00:00:00Z"),
+        _snapshot_row(new_first, "2026-12-06T00:00:00Z", source=helius_rpc.SOURCE),
+        _snapshot_row(new_second, "2026-12-06T00:00:00Z", kind="collection_error"),
+        _snapshot_row(tied_first, "2026-12-07T02:00:00+01:00"),
+        _snapshot_row(tied_first, "invalid time"),
+        _snapshot_row(new_second, "2026-12-06T00:00:00"),
+        "null",
+        _snapshot_row(new_first, "2026-12-06T00:00:00Z")[:-1],
+    ]
+    (tmp_path / "events.jsonl").write_text("\n".join(rows))
+
+    assert [lookup.mint for lookup in rotate_lookups(lookups, tmp_path)] == [
+        new_first, new_second, tied_first, tied_second, recent,
+    ]
+
+
+def test_rotation_covers_all_mints_over_capacity_limited_rounds(tmp_path):
+    lookups = [HeliusRpcLookup(mint) for mint in ADDRESSES[:5]]
+    capacity = 2
+    seen = set()
+    assert rotate_lookups(lookups, tmp_path) == lookups
+    for round_number in range(ceil(len(lookups) / capacity)):
+        selected = rotate_lookups(lookups, tmp_path)[:capacity]
+        known_time = (START + timedelta(minutes=5 * round_number)).isoformat()
+        with (tmp_path / "events.jsonl").open("a", encoding="utf-8") as stream:
+            for lookup in selected:
+                stream.write(_snapshot_row(lookup.mint, known_time) + "\n")
+                seen.add(lookup.mint)
+    assert seen == {lookup.mint for lookup in lookups}
+
+
+@pytest.mark.parametrize(("source", "indices"), [(SOURCE, [1, 0]), (helius_rpc.SOURCE, [0, 1])])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_cli_rotates_only_holder_lookups(tmp_path, monkeypatch, capsys, source, indices, dry_run):
+    mints = ADDRESSES[:2]
+    expected = [mints[index] for index in indices]
+    tokens = tmp_path / "tokens"
+    tokens.write_text("\n".join(mints))
+    (tmp_path / "events.jsonl").write_text(_snapshot_row(mints[0], START.isoformat()) + "\n")
+    args = ["collect", "--source", source, "--tokens", str(tokens), "--config", str(CONFIG),
+            "--out", str(tmp_path)]
+    collected = []
+
+    def capture_collect(config, lookups, out, **kwargs):
+        collected.extend(lookup.mint for lookup in lookups)
+
+    monkeypatch.setattr("solana_quant.cli.collect", capture_collect)
+    monkeypatch.setenv(API_KEY_ENV, SENTINEL)
+    assert main([*args, "--dry-run"] if dry_run else args) == 0
+    if dry_run:
+        lines = capsys.readouterr().out.splitlines()
+        assert [json.loads(line.split(" ", 2)[2])["params"][0] for line in lines] == expected
+        assert collected == []
+    else:
+        assert collected == expected
 
 
 def _owner(program, data):

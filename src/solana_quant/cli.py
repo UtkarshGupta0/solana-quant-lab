@@ -231,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                     config = helius_rpc.HeliusRpcConfig.load(args.config)
                     lookups = helius_rpc.read_helius_rpc_lookups(args.tokens)
                     if args.source == helius_holders.SOURCE:
+                        lookups = helius_holders.rotate_lookups(lookups, out)
                         sequence = helius_holders.holder_snapshot
                     else:
                         decoder = helius_rpc.largest_accounts_events
