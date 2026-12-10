@@ -189,6 +189,7 @@ quant-lab replay \
   --fixture runs/fixture.jsonl \
   --strategy configs/strategies/bramo-v1.toml \
   --exits configs/strategies/bramo-v1-exits.toml \
+  --max-age-config configs/freshness/cadence-v1.toml \
   --out runs/replay-bramo-v1
 ```
 
@@ -197,6 +198,10 @@ Optional: `--starting-cash` (default 1000), `--latency-seconds` (0), `--max-pool
 `mint_authority_revoked` and `freeze_authority_revoked`, which have no age
 limit by default. The replay manifest and decision evaluation report record
 per-field limits in `max_age_seconds`, with `null` for unlimited.
+
+Use `--max-age-config` with replay, compare or evaluate-decisions to override
+the age of individual fields. Unlisted fields use `--max-age-seconds` in
+replay and 60 s in compare and evaluate-decisions.
 
 Replay artifacts, written by `src/solana_quant/evaluation/replay_runner.py`. Replay fails if any of them already
 exists in `--out`, so use a new directory for each run.
