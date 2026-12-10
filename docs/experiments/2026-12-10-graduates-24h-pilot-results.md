@@ -79,3 +79,31 @@ Full fixture; results are identical for 0 s and 5 s latency:
   The outage cost about 3.6 h of usable data, and the suspend cost the overnight window.
 - Variants tried: 5 strategies x 4 cost settings x 2 fixtures (full and block B), plus one evaluation per
   fixture.
+
+## Diagnostic re-run with freshness v1 (2026-12-11)
+
+[Freshness v1](2026-12-11-freshness-v1.md) adds two changes: zero-filled empty DexScreener volume windows, and
+`--max-age-config configs/freshness/cadence-v1.toml` (DexScreener fields 300 s, holder fields 900 s). This
+run is diagnostic only, because the ages were measured on this same run. Artifacts:
+`runs/pilot-graduates-24h-2026-12-09/diag-freshness-v1/`.
+
+| Strategy | Fee 0.3% / 0 s | 0.3% / 5 s | 1% / 0 s | 1% / 5 s |
+|---|---|---|---|---|
+| bramo-v1, bramo-v1-creator25 | 0 trades | 0 | 0 | 0 |
+| bramo-v1-nowallets | 11, -47.89 | 11, -47.89 | 12, -58.84 | 12, -58.84 |
+| st1ne-v1 | 23, -110.50 | 41, -87.65 | 23, -115.87 | 41, -98.86 |
+
+- Gates now evaluate rather than abstain. bramo-v1 is rejected by its rules: net_buys_5m fails 186,289 of
+  204,433 screenings, liquidity_usd fails 100,680, and heat has no 1 h volume baseline 117,808 times. Only
+  126 screenings missed by one gate, 111 of them the wallet gate. Those blocked entries lost money in
+  bramo-v1-nowallets.
+- st1ne now differs by latency: 5 s moves fills to later price snapshots. Treat this as a fill-timing effect,
+  not as a benefit of latency.
+- verify-run: 4 of 4 ok, 0 violations.
+- Evaluation: test eligible rows rose from 1,988 to 5,759, and train eligible rows from 1,162 to 3,063.
+  - st1ne enters 384, with balanced accuracy 0.55 and 75% of labelled entries negative. Its value against
+    the baseline is +0.001, with interval [-0.179, 0.122].
+  - logistic enters 40, with interval [-0.001, 0.013].
+  - None of these intervals excludes 0, so there is still no evidence of an edge.
+- Conclusion: the abstention problem is fixed. bramo's thresholds, not missing data, are what keep it out on
+  this token population. Confirmation of the ages needs the next out-of-sample pilot.
