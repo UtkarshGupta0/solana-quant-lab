@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from collections.abc import Mapping
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -13,6 +14,7 @@ from solana_quant.collect.collector import CollectionConfig, SystemClock, collec
 from solana_quant.data.prepare import prepare_data
 from solana_quant.evaluation.compare import run_comparison
 from solana_quant.evaluation.decisions import run_evaluation
+from solana_quant.evaluation.freshness import load_max_age_config
 from solana_quant.evaluation.reconcile import verify_comparison, verify_run
 from solana_quant.evaluation.replay_runner import (
     DEFAULT_CASH,
@@ -30,6 +32,13 @@ def _decimal_arg(value: str) -> Decimal:
         return Decimal(value)
     except InvalidOperation as error:
         raise argparse.ArgumentTypeError("expected a decimal number") from error
+
+
+def _max_age_config_arg(value: str) -> Mapping[str, timedelta]:
+    try:
+        return load_max_age_config(Path(value))
+    except (ValueError, OSError) as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -97,6 +106,11 @@ def main(argv: list[str] | None = None) -> int:
     jev_mode.add_argument("--enable-jev", action="store_true", help="enable live Jev inference")
     jev_mode.add_argument("--jev-archive", type=Path, help="replay a Jev attempt archive offline")
     evaluate.add_argument("--jev-max-calls", type=int, help="maximum live HTTP attempts, including retries")
+    for command in (replay, compare, evaluate):
+        command.add_argument(
+            "--max-age-config", metavar="PATH", type=_max_age_config_arg,
+            help="TOML file with per-field max_age_seconds overrides",
+        )
     collection = commands.add_parser("collect", help="poll market data, mint authorities, or largest token accounts")
     collection.add_argument(
         "--source", choices=(
@@ -141,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
                     timedelta(seconds=args.latency_seconds), args.max_pool_fraction, args.fee_pct,
                 ),
                 max_slippage_pct=args.max_slippage_pct,
-                max_age_seconds=args.max_age_seconds,
+                max_age_seconds=args.max_age_seconds, max_age=args.max_age_config,
             )
         except (ValueError, OSError, OverflowError) as error:
             replay.error(str(error))
@@ -157,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
                 fee_pcts=args.fee_pct or (DEFAULT_EXECUTION.fee_pct,),
                 latencies=args.latency_s or (DEFAULT_EXECUTION.latency.total_seconds(),),
                 starting_cash=args.starting_cash,
-                max_slippage_pct=args.max_slippage_pct,
+                max_slippage_pct=args.max_slippage_pct, max_age=args.max_age_config,
             )
         except (ValueError, OSError, OverflowError) as error:
             compare.error(str(error))
@@ -172,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
             run_evaluation(
                 args.fixture, args.strategies, args.exits, args.out,
                 jev_max_calls=args.jev_max_calls, jev_archive=args.jev_archive,
+                max_age=args.max_age_config,
             )
         except (ValueError, OSError, TypeError, OverflowError) as error:
             evaluate.error(str(error))

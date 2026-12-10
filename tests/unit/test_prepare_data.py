@@ -415,3 +415,31 @@ def test_pair_quote_metadata_preserves_prepared_bytes(tmp_path):
     out = tmp_path / "out.jsonl"
     assert _prepare(baseline, FIXTURE) == _prepare(out, source) == 0
     assert out.read_bytes() == baseline.read_bytes()
+
+
+@pytest.mark.parametrize(("volume", "txns", "expected"), [
+    ({}, {"buys": 0, "sells": 0.0}, 0),
+    ({}, {"buys": 1, "sells": 0}, None),
+    ({}, None, None),
+    ({}, [], None),
+    ({}, {"buys": "0", "sells": 0}, None),
+    ({}, {"buys": False, "sells": 0}, None),
+    ({}, {"buys": 0}, None),
+    ({"m5": 12.5, "h1": 25}, {"buys": 0, "sells": 0}, (12.5, 25)),
+    ({"m5": None, "h1": "0"}, {"buys": 0, "sells": 0}, None),
+])
+def test_volume_inferred_only_for_absent_keys_with_zero_transactions(tmp_path, volume, txns, expected):
+    payload = {"volume": volume}
+    if txns is not None:
+        payload["txns"] = {"m5": txns, "h1": txns}
+    source = _write(tmp_path / "source.jsonl", _event(payload))
+    out = tmp_path / "out.jsonl"
+    assert _prepare(out, source) == 0
+    event, = load_fixture(out)
+    if expected is None:
+        assert "vol_5m" not in event.payload
+        assert "vol_1h" not in event.payload
+    else:
+        volumes = expected if isinstance(expected, tuple) else (expected, expected)
+        assert (event.payload["vol_5m"], event.payload["vol_1h"]) == volumes
+    assert "price_change_1h_pct" not in event.payload

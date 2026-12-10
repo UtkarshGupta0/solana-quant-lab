@@ -1,0 +1,19 @@
+[max_age_seconds]
+liquidity_usd = 300
+vol_5m = 300
+vol_1h = 300
+buys_5m = 300
+sells_5m = 300
+price_change_1h_pct = 300
+price_usd = 300
+reserve_quote = 300
+reserve_token = 300
+token_age_min = 300
+creator_pct = 900
+top10_pct = 900
+insider_bundle_pct = 900
+listed_wallet_sells_60m = 900
+lp_locked_or_burned_pct = 900
+qualifying_wallets_holding = 900
+top10_single_holder_sale_pct_of_supply = 900
+creator_sells_since_entry = 900

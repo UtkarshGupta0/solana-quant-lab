@@ -175,8 +175,8 @@ Produced by `src/solana_quant/data/prepare.py` from DexScreener `pair_snapshot`,
 | field | JSON type | meaning | input path | produced by (file) |
 | --- | --- | --- | --- | --- |
 | `liquidity_usd` | number | USD liquidity for the pool or the active curve | DexScreener `liquidity.usd` or the holder curve formula above | `src/solana_quant/data/prepare.py` |
-| `vol_5m` | number | 5-minute volume | `vol_5m <- volume.m5` | `src/solana_quant/data/prepare.py` |
-| `vol_1h` | number | 1-hour volume | `vol_1h <- volume.h1` | `src/solana_quant/data/prepare.py` |
+| `vol_5m` | number | 5-minute volume | Use `volume.m5` when present. For an absent key, emit 0 only when numeric `txns.m5.buys` and `txns.m5.sells` sum to 0. The 24 h pilot had 71,837 absent with zero transactions, 0 present with zero transactions, and 1,288 ambiguous absent values. [Freshness v1](experiments/2026-12-11-freshness-v1.md) | `src/solana_quant/data/prepare.py` |
+| `vol_1h` | number | 1-hour volume | Use `volume.h1` when present. For an absent key, emit 0 only when numeric `txns.h1.buys` and `txns.h1.sells` sum to 0. The 24 h pilot had 55,074 absent with zero transactions, 0 present with zero transactions, and 6,243 ambiguous absent values. [Freshness v1](experiments/2026-12-11-freshness-v1.md) | `src/solana_quant/data/prepare.py` |
 | `buys_5m` | number | 5-minute buy count | `buys_5m <- txns.m5.buys` | `src/solana_quant/data/prepare.py` |
 | `sells_5m` | number | 5-minute sell count | `sells_5m <- txns.m5.sells` | `src/solana_quant/data/prepare.py` |
 | `price_change_1h_pct` | number | 1-hour price change in percent | `price_change_1h_pct <- priceChange.h1` | `src/solana_quant/data/prepare.py` |

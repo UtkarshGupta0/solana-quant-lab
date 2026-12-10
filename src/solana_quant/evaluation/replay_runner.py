@@ -140,7 +140,7 @@ def run_replay(
     Summary money and quantities are rounded to eight decimal places.
     Pass an in-memory screening config for ablations or None for a cash baseline.
     Trades count ledger fills. A gate's rejection count includes abstentions.
-    A supplied max_age mapping overrides individual field defaults.
+    A supplied max_age mapping overrides defaults for fields used by the run.
     """
     if not starting_cash.is_finite() or starting_cash < 0:
         raise ValueError("starting cash must be finite and nonnegative")
@@ -164,7 +164,7 @@ def run_replay(
     }
     ages = default_max_ages(fields, max_age_seconds)
     if max_age is not None:
-        ages.update(max_age)
+        ages.update((field, max_age[field]) for field in ages.keys() & max_age.keys())
     events = list(replay(load_fixture(fixture)))
     market_config = MarketStateConfig(ages)
     market = MarketState(events, market_config)
