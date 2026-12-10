@@ -67,6 +67,16 @@ def _snapshot_payload(payload: dict, event_time: datetime) -> dict[str, int | fl
         if (value := _number(_get(payload, path))) is not None:
             fields[field] = value
 
+    volume = payload.get("volume")
+    for window, field in (("m5", "vol_5m"), ("h1", "vol_1h")):
+        if isinstance(volume, dict) and window in volume:
+            continue
+        txns = _get(payload, ("txns", window))
+        if isinstance(txns, dict):
+            buys, sells = _number(txns.get("buys")), _number(txns.get("sells"))
+            if buys is not None and sells is not None and buys + sells == 0:
+                fields[field] = 0
+
     price = _number(payload.get("priceUsd"), allow_string=True)
     if price is not None:
         fields["price_usd"] = price
