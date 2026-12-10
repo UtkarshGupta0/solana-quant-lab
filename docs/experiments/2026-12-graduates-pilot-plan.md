@@ -51,3 +51,5 @@ per round, with a 240 s minimum poll interval.
 Each round prioritizes mints without a holder snapshot, then mints whose latest snapshot is oldest.
 This lets later rounds reach mints that previously went unpolled when the holder collector ran out
 of time before reaching the end of the sorted token file.
+
+Results: [2026-12-10-graduates-24h-pilot-results.md](2026-12-10-graduates-24h-pilot-results.md).
