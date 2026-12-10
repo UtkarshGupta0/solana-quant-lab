@@ -19,7 +19,8 @@ def load_max_age_config(path: Path) -> Mapping[str, timedelta]:
     with path.open("rb") as stream:
         table = tomllib.load(stream).get("max_age_seconds")
     if not isinstance(table, dict):
-        raise ValueError(f"{path}: max_age_seconds must be a TOML table")
+        # A malformed table is a configuration value error, like an invalid entry.
+        raise ValueError(f"{path}: max_age_seconds must be a TOML table")  # noqa: TRY004
 
     ages = {}
     for field, seconds in table.items():
